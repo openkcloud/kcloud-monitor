@@ -32,9 +32,11 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage(),
             "request_id": getattr(record, "request_id", "-"),
         }
+        if hasattr(record, "audit"):  # AuditMiddleware 의 감사 필드
+            payload["audit"] = record.audit
         if record.exc_info:
             payload["exc_info"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False)
+        return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 def configure_logging(level: str = "INFO") -> None:
@@ -46,3 +48,5 @@ def configure_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level.upper())
+    # 감사 로그는 LOG_LEVEL 과 무관하게 남긴다
+    logging.getLogger("audit").setLevel(logging.INFO)

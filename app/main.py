@@ -38,7 +38,7 @@ from app.services import alerts as alert_service
 from app.services import collection as collection_service
 from app.services import metering as metering_service
 from app.services import recovery_policies as recovery_policy_service
-from app.middleware import MetricsMiddleware, RateLimitMiddleware, RequestIDMiddleware
+from app.middleware import AuditMiddleware, MetricsMiddleware, RateLimitMiddleware, RequestIDMiddleware
 
 APP_VERSION = "0.2.0"
 
@@ -105,6 +105,7 @@ API_DESCRIPTION = """
 ## 에러 응답
 - 입력 검증 실패(422) : `{status: "error", error: {code: "VALIDATION_ERROR", message, retryable}, request_id, observed_at}`
 - 요청 한도 초과(429) : `{status: "error", error: {code: "RATE_LIMITED", message, retryable}}`, `Retry-After` 헤더 포함
+- 로그인 실패 초과(429) : 같은 IP 에서 로그인 실패가 많으면 `{detail: "LOGIN_RATE_LIMITED"}`, `Retry-After` 헤더 포함
 - 인증 실패(401), 대상 없음(404), 저장소 미설정이나 조회 실패(503) : `{detail: "<사유>"}`
 - 요청 한도 기능이 켜진 경우 모든 응답 헤더에 `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` 포함
 
@@ -237,6 +238,8 @@ app.add_middleware(
 )
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(RateLimitMiddleware, limit_per_minute=settings.RATE_LIMIT_PER_MINUTE)
+# 감사 로그는 요청 한도(429)보다 바깥, 요청 ID 보다 안쪽(요청 ID 를 같이 남김)
+app.add_middleware(AuditMiddleware)
 app.add_middleware(RequestIDMiddleware)
 
 # ============================================================================

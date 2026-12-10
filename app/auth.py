@@ -1,7 +1,7 @@
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional
-from fastapi import Depends, HTTPException, status, Header
+from fastapi import Depends, HTTPException, Request, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 
@@ -13,9 +13,9 @@ security_bearer = HTTPBearer()
 security_bearer_optional = HTTPBearer(auto_error=False)
 
 def check_password(username: str, password: str, settings: Settings) -> bool:
-    """Compare login credentials in constant time."""
-    correct_username = secrets.compare_digest(username, settings.API_AUTH_USERNAME)
-    correct_password = secrets.compare_digest(password, settings.API_AUTH_PASSWORD.get_secret_value())
+    """Compare login credentials in constant time (bytes, so non-ASCII input is a mismatch, not a 500)."""
+    correct_username = secrets.compare_digest(username.encode(), settings.API_AUTH_USERNAME.encode())
+    correct_password = secrets.compare_digest(password.encode(), settings.API_AUTH_PASSWORD.get_secret_value().encode())
     return correct_username and correct_password
 
 def create_access_token(data: dict, expires_delta: timedelta, settings: Settings) -> str:
@@ -41,14 +41,17 @@ def _decode_jwt(token: str, settings: Settings) -> str:
 
 
 def verify_token(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security_bearer),
     settings: Settings = Depends(get_settings)
 ) -> str:
-    """Verify JWT token."""
-    return _decode_jwt(credentials.credentials, settings)
+    """Verify JWT token. The caller is kept on request.state.user for the audit log."""
+    request.state.user = _decode_jwt(credentials.credentials, settings)
+    return request.state.user
 
 
 def verify_token_or_api_key(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer_optional),
     x_api_key: Optional[str] = Header(
         None,
@@ -62,10 +65,14 @@ def verify_token_or_api_key(
     The API key is checked only when ``API_KEY`` is configured; otherwise a JWT
     bearer token is required.
     """
-    if settings.API_KEY and x_api_key and secrets.compare_digest(x_api_key, settings.API_KEY.get_secret_value()):
+    if settings.API_KEY and x_api_key and secrets.compare_digest(
+        x_api_key.encode(), settings.API_KEY.get_secret_value().encode()
+    ):
+        request.state.user = "api_key"
         return "api_key"
     if credentials is not None:
-        return _decode_jwt(credentials.credentials, settings)
+        request.state.user = _decode_jwt(credentials.credentials, settings)
+        return request.state.user
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Missing credentials: provide a Bearer token or X-API-Key",

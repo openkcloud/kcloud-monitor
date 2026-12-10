@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     CORS_ALLOW_ORIGINS: str = Field("*", description="허용 오리진(콤마 구분) 또는 *")
     RATE_LIMIT_ENABLED: bool = Field(False, description="레이트리밋 활성화")
     RATE_LIMIT_PER_MINUTE: int = Field(120, ge=1, description="클라이언트당 분당 요청 수")
+    # 로그인 실패 제한은 RATE_LIMIT_ENABLED 와 무관하게 항상 켜짐
+    LOGIN_MAX_FAILURES: int = Field(10, ge=1, description="같은 IP 의 로그인 실패 허용 횟수. 넘으면 창이 끝날 때까지 429")
+    LOGIN_FAILURE_WINDOW_SEC: int = Field(900, ge=60, description="로그인 실패를 세는 창(초)")
     LOG_LEVEL: str = Field("INFO", description="로그 레벨")
 
     # ── v2 데이터소스 ─────────────────────────────────────────────────────
