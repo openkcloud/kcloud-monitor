@@ -15,13 +15,16 @@ run_loop() 가 ALERT_EVAL_INTERVAL_SEC 마다 정책을 전부 평가한다. 이
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import smtplib
+import socket
 import uuid
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -692,6 +695,85 @@ async def evaluate_policy(policy: dict) -> tuple[dict[str, dict], list[str]]:
 # 4. 발송기
 # ---------------------------------------------------------------------------
 
+class BlockedURL(ValueError):
+    """웹훅 주소가 발송 허용 조건(SSRF 방지)을 만족하지 않음."""
+
+
+def check_webhook_url(url: str) -> None:
+    """웹훅 주소 검사(SSRF 방지). 통과하지 못하면 BlockedURL.
+
+    ALERT_WEBHOOK_ALLOWED_HOSTS 를 설정하면 그 호스트만 허용하고(내부 주소, http 포함),
+    비워 두면 https 이면서 모든 해석 주소가 공인 IP 인 호스트만 허용한다.
+    한계: 검사 뒤 httpx 가 DNS 를 다시 해석하므로 DNS 리바인딩은 막지 못한다.
+    필요하면 검사한 IP 로 직접 접속하는 transport 로 바꾸거나 허용 목록으로 호스트를 고정한다.
+    """
+    try:
+        u = urlsplit(url)
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError as exc:
+        raise BlockedURL("URL 형식 오류") from exc
+    if u.scheme not in ("http", "https") or not host or u.username or u.password:
+        raise BlockedURL("http(s) 주소만 허용, 사용자 정보(user:pass@) 불가")
+    allowed = {h.strip().lower() for h in settings.ALERT_WEBHOOK_ALLOWED_HOSTS.split(",") if h.strip()}
+    if allowed:
+        if host not in allowed:
+            raise BlockedURL("ALERT_WEBHOOK_ALLOWED_HOSTS 에 없는 호스트")
+        return
+    if u.scheme != "https":
+        raise BlockedURL("https 만 허용 (내부 http 수신처는 ALERT_WEBHOOK_ALLOWED_HOSTS 에 등록)")
+    try:
+        addrs = [ipaddress.ip_address(host)]  # IP 를 직접 쓴 주소는 이름 해석 없이 판정
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+            addrs = [ipaddress.ip_address(sockaddr[0]) for *_, sockaddr in infos]
+        except (socket.gaierror, UnicodeError):
+            addrs = []
+    # 해석 실패와 내부 주소를 같은 문구로: 내부 DNS 이름의 존재 여부를 알려 주지 않음
+    if not addrs or not all((getattr(a, "ipv4_mapped", None) or a).is_global for a in addrs):
+        raise BlockedURL("허용되지 않는 주소 (내부 주소이거나 이름 해석 실패)")
+
+
+def send_error_code(exc: Exception) -> str:
+    """발송 실패를 API 응답과 이력에 남길 짧은 사유로. 연결 오류 원문(내부 주소, 포트)은 서버 로그에만 남긴다."""
+    if isinstance(exc, BlockedURL):
+        return f"BLOCKED_URL: {exc}"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    if isinstance(exc, RuntimeError):  # 이 모듈이 직접 만든 설정 오류 문구
+        return str(exc)
+    return type(exc).__name__
+
+
+MASK = "***"
+
+
+def mask_config(cfg: Optional[dict]) -> dict:
+    """응답용 채널 설정. 웹훅 주소의 경로와 쿼리(Slack 은 여기가 자격), 헤더 값을 가린다."""
+    out = dict(cfg or {})
+    if out.get("url"):
+        try:
+            u = urlsplit(str(out["url"]))
+            base = f"{u.scheme}://{u.netloc.rpartition('@')[2]}"
+            out["url"] = base + (f"/{MASK}" if u.path not in ("", "/") or u.query else "")
+        except ValueError:
+            out["url"] = MASK
+    if isinstance(out.get("headers"), dict):
+        out["headers"] = {k: MASK for k in out["headers"]}
+    return out
+
+
+def unmask_config(new: Optional[dict], old: Optional[dict]) -> dict:
+    """수정 요청에 조회 응답의 가린 값이 그대로 오면 저장된 원래 값을 유지한다."""
+    new, old = dict(new or {}), old or {}
+    if old.get("url") and new.get("url") == mask_config(old).get("url"):
+        new["url"] = old["url"]
+    if isinstance(new.get("headers"), dict):
+        saved = old.get("headers") or {}
+        new["headers"] = {k: saved[k] if v == MASK and k in saved else v for k, v in new["headers"].items()}
+    return new
+
+
 def _payload(policy: dict, row: dict, resolved: bool) -> dict:
     return {
         "status": "resolved" if resolved else "firing",
@@ -706,8 +788,9 @@ async def send_channel(channel: dict, payload: dict) -> None:
     """채널 1곳에 발송. 실패는 예외로 올린다(호출자가 이벤트로 기록)."""
     cfg = channel.get("config") or {}
     if channel["type"] == "webhook":
+        await asyncio.to_thread(check_webhook_url, cfg.get("url") or "")
         body = {"text": payload["message"]} if cfg.get("format") == "slack" else payload
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             r = await client.post(cfg["url"], json=body, headers=cfg.get("headers") or {})
             r.raise_for_status()
         return
@@ -743,7 +826,7 @@ async def notify(policy: dict, row: dict, resolved: bool) -> None:
         except Exception as exc:  # 발송 실패가 평가 루프를 멈추면 안 됨
             logger.warning("alert notify failed: channel=%s %s", cid, exc)
             await store.add_event(policy["id"], row["fingerprint"], "notify_failed", policy["severity"],
-                                  row["target"], row.get("value"), f"{ch['name']}: {exc}")
+                                  row["target"], row.get("value"), f"{ch['name']}: {send_error_code(exc)}")
 
 
 # ---------------------------------------------------------------------------

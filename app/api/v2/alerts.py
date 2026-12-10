@@ -5,7 +5,9 @@
 평가는 app.services.alerts.run_loop 가 서버 안에서 주기적으로 수행하고, 여기서는 저장소를 읽고 쓴다.
 DATABASE_URL 이 없으면 모든 경로가 503 ALERT_STORE_NOT_CONFIGURED.
 """
+import asyncio
 from datetime import datetime, timezone
+import logging
 import re
 from typing import Optional
 
@@ -29,12 +31,28 @@ from app.services import alerts
 from app.services.cluster_discovery import cluster_discovery
 from app.services.alerts import LOG_METRICS, RESOURCE_METRICS, SLO_METRICS, metric_kind, store
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/alerts")
 
 
 def _require_store() -> None:
     if not store.ready:
         raise HTTPException(status_code=503, detail="ALERT_STORE_NOT_CONFIGURED: DATABASE_URL 을 설정하세요")
+
+
+async def _check_webhook(config: dict) -> None:
+    """webhook 채널 주소 검사(SSRF 방지). 통과하지 못하면 422."""
+    if not config.get("url"):
+        raise HTTPException(status_code=422, detail="webhook 채널은 config.url 이 필요")
+    try:
+        await asyncio.to_thread(alerts.check_webhook_url, str(config["url"]))
+    except alerts.BlockedURL as exc:
+        raise HTTPException(status_code=422, detail=f"BLOCKED_URL: {exc}")
+
+
+def _channel_out(row: dict) -> Channel:
+    """응답용 채널. 웹훅 주소의 경로, 쿼리와 헤더 값은 가린다(자격일 수 있음)."""
+    return Channel(**{**row, "config": alerts.mask_config(row.get("config"))})
 
 
 async def _policy_or_404(policy_id: str) -> dict:
@@ -436,14 +454,14 @@ async def list_channels():
 
     응답
 
-    * 채널별 ID, 이름, 종류(`email` | `webhook`), 설정(`config`)
+    * 채널별 ID, 이름, 종류(`email` | `webhook`), 설정(`config`). 웹훅 주소의 경로와 쿼리, 헤더 값은 `***` 로 가림
     * 해제 알림 여부, 사용 여부, 생성 시각
     * `total`: 채널 개수
     * 만든 순서대로 정렬
     """
     _require_store()
     rows = await store.list_channels()
-    return ListResponse(data=[Channel(**r) for r in rows], total=len(rows))
+    return ListResponse(data=[_channel_out(r) for r in rows], total=len(rows))
 
 
 @router.post("/channels", summary="알림 채널 생성", response_model=ItemResponse, status_code=201)
@@ -472,16 +490,17 @@ async def create_channel(body: ChannelCreate):
 
     참고
 
-    * 422: 필수 설정 누락
+    * 422: 필수 설정 누락, 또는 허용되지 않는 웹훅 주소(`BLOCKED_URL`)
+    * 웹훅 주소: 서버 설정 `ALERT_WEBHOOK_ALLOWED_HOSTS` 가 비어 있으면 https 이면서 공인 IP 로 해석되는 호스트만. 설정돼 있으면 그 호스트만
     * 메일 발송은 서버에 메일 서버(SMTP) 설정 필요
     """
     _require_store()
     c = body.model_dump()
-    if c["type"] == "webhook" and not c["config"].get("url"):
-        raise HTTPException(status_code=422, detail="webhook 채널은 config.url 이 필요")
+    if c["type"] == "webhook":
+        await _check_webhook(c["config"])
     if c["type"] == "email" and not c["config"].get("to"):
         raise HTTPException(status_code=422, detail="email 채널은 config.to 수신자 목록이 필요")
-    return ItemResponse(data=Channel(**await store.create_channel(c)))
+    return ItemResponse(data=_channel_out(await store.create_channel(c)))
 
 
 @router.patch("/channels/{channel_id}", summary="알림 채널 수정", response_model=ItemResponse)
@@ -496,7 +515,7 @@ async def patch_channel(channel_id: str, body: ChannelPatch):
     입력 옵션
 
     * `name`, `config`, `notify_resolved`, `enabled` 중 바꿀 것만 보냄
-    * `config` 는 보낸 값으로 통째로 교체
+    * `config` 는 보낸 값으로 통째로 교체. 조회 응답의 가린 값(`***`)을 그대로 보내면 저장된 원래 값을 유지
     * `type` 은 변경 불가
 
     응답
@@ -508,10 +527,18 @@ async def patch_channel(channel_id: str, body: ChannelPatch):
     * 404: 없는 채널
     """
     _require_store()
-    row = await store.update_channel(channel_id, body.model_dump(exclude_unset=True))
+    patch = body.model_dump(exclude_unset=True)
+    if patch.get("config") is not None:
+        cur = await store.get_channel(channel_id)
+        if not cur:
+            raise HTTPException(status_code=404, detail="CHANNEL_NOT_FOUND")
+        patch["config"] = alerts.unmask_config(patch["config"], cur.get("config"))
+        if cur["type"] == "webhook":
+            await _check_webhook(patch["config"])
+    row = await store.update_channel(channel_id, patch)
     if not row:
         raise HTTPException(status_code=404, detail="CHANNEL_NOT_FOUND")
-    return ItemResponse(data=Channel(**row))
+    return ItemResponse(data=_channel_out(row))
 
 
 @router.delete("/channels/{channel_id}", summary="알림 채널 삭제", status_code=204)
@@ -550,7 +577,7 @@ async def test_channel(channel_id: str):
     참고
 
     * 정책에 연결하기 전 설정 확인용
-    * 502: 발송 실패, 실패 이유 함께 반환
+    * 502: 발송 실패. `CHANNEL_SEND_FAILED: <사유>` (사유는 `HTTP <상태 코드>`, `BLOCKED_URL`, 오류 종류 이름. 연결 오류 원문은 서버 로그에만)
     """
     _require_store()
     ch = await store.get_channel(channel_id)
@@ -562,7 +589,8 @@ async def test_channel(channel_id: str):
     try:
         await alerts.send_channel(ch, payload)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"CHANNEL_SEND_FAILED: {exc}")
+        logger.warning("channel test failed: channel=%s %s", channel_id, exc)  # 원문은 서버 로그에만
+        raise HTTPException(status_code=502, detail=f"CHANNEL_SEND_FAILED: {alerts.send_error_code(exc)}")
     return ItemResponse(data={"sent": True, "channel_id": channel_id})
 
 

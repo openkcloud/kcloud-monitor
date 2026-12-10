@@ -99,6 +99,8 @@ docker-compose up -d
 curl http://localhost:8000/api/v2/system/health
 ```
 
+알람 웹훅은 `https` 이면서 공인 IP 로 해석되는 주소만 등록됩니다. 사내 수신처(내부 주소, `http`)를 쓰려면 `.env` 의 `ALERT_WEBHOOK_ALLOWED_HOSTS` 에 호스트 이름을 넣습니다. 이 값을 넣으면 목록의 호스트만 허용됩니다.
+
 ## 문제 해결
 
 | 증상 | 원인/해결 |

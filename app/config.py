@@ -89,6 +89,10 @@ class Settings(BaseSettings):
     # 0~1 비율로 내보내는 exporter 면 100. 리허설 부하에서 furiosa-smi·rbln-stat 의 % 와 대조해 정함
     NPU_UTIL_SCALE_FURIOSA: float = Field(1.0, gt=0, description="Furiosa 사용률 원시값에 곱할 배율")
     NPU_UTIL_SCALE_REBELLIONS: float = Field(1.0, gt=0, description="Rebellions 사용률 원시값에 곱할 배율")
+    ALERT_WEBHOOK_ALLOWED_HOSTS: str = Field(
+        "", description="웹훅 허용 호스트(콤마 구분, 정확히 일치). 설정하면 이 호스트만 허용(내부 주소, http 포함). "
+                        "비우면 https 이면서 공인 IP 로 해석되는 호스트만 허용"
+    )
     SMTP_HOST: Optional[str] = Field(None, description="알람 메일 SMTP 호스트")
     SMTP_PORT: int = Field(587, description="SMTP 포트")
     SMTP_USER: Optional[str] = Field(None, description="SMTP 계정")
