@@ -29,7 +29,8 @@ services:
     volumes:
       - ./app:/app/app:ro
     ports:
-      - "0.0.0.0:${PORT:-8000}:${PORT:-8000}"
+      # 기본은 이 호스트에서만 접속. 다른 PC 에서 접속해야 하면 .env 에 BIND_ADDR=0.0.0.0 (방화벽, TLS 프록시 확인 뒤)
+      - "${BIND_ADDR:-127.0.0.1}:${PORT:-8000}:${PORT:-8000}"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:${PORT:-8000}/api/v2/system/health"]
       interval: 30s

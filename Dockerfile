@@ -18,8 +18,8 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Create a non-root user
-RUN addgroup --system app && adduser --system --group app
+# Create a non-root user with a fixed numeric UID (k8s runAsNonRoot needs a numeric user)
+RUN groupadd --gid 10001 app && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 
 # Copy installed dependencies from the builder stage
 COPY --from=builder /install /usr/local
@@ -29,7 +29,7 @@ COPY ./app ./app
 
 # Set ownership and switch to non-root user
 RUN chown -R app:app /app
-USER app
+USER 10001:10001
 
 # Expose port (will be set by environment variable)
 EXPOSE ${PORT:-8000}

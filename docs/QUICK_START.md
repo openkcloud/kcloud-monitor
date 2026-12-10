@@ -99,6 +99,8 @@ docker-compose up -d
 curl http://localhost:8000/api/v2/system/health
 ```
 
+API 포트는 기본으로 `127.0.0.1` 에만 열립니다. 다른 PC 에서 접속해야 하면 방화벽과 TLS 프록시를 확인한 뒤 `.env` 에 `BIND_ADDR=0.0.0.0` 을 넣습니다. PostgreSQL 포트는 열지 않습니다.
+
 알람 웹훅은 `https` 이면서 공인 IP 로 해석되는 주소만 등록됩니다. 사내 수신처(내부 주소, `http`)를 쓰려면 `.env` 의 `ALERT_WEBHOOK_ALLOWED_HOSTS` 에 호스트 이름을 넣습니다. 이 값을 넣으면 목록의 호스트만 허용됩니다.
 
 ## 문제 해결

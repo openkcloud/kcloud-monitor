@@ -15,8 +15,22 @@ spec:
       labels:
         app: kcloud-monitor
     spec:
+      # 앱은 Kubernetes API 를 쓰지 않으므로 SA 토큰을 넣지 않음
+      automountServiceAccountToken: false
+      # Pod Security Standards restricted 수준. UID 는 Dockerfile 의 app 사용자(10001)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: kcloud-monitor
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           image: kcloud-monitor:latest  # replace with your registry image
           ports:
             - containerPort: 8000
@@ -30,15 +44,20 @@ spec:
             # Secret 이 없으면 Pod 가 뜨지 않음(optional 금지). 값이 약하면 앱이 기동을 거부함
             - secretRef:
                 name: kcloud-monitor-secrets
+          # 읽기 전용 루트 파일시스템이라 임시 파일은 emptyDir 로
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          # liveness 는 외부 의존 없는 버전 조회, readiness 는 헬스(Prometheus 미도달이어도 200, 본문 degraded)
           livenessProbe:
             httpGet:
-              path: /api/v1/system/livez
+              path: /api/v2/system/version
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
-              path: /api/v1/system/readyz
+              path: /api/v2/system/health
               port: 8000
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -49,3 +68,6 @@ spec:
             limits:
               cpu: "1"
               memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}
