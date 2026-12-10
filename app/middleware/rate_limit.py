@@ -39,6 +39,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         now = time.time()
         key = self._client_key(request)
+        if len(self._hits) > 10_000:  # 만료된 창 정리(클라이언트가 많아도 메모리가 계속 늘지 않게)
+            self._hits = {k: v for k, v in self._hits.items() if now - v[0] < WINDOW_SECONDS}
         window_start, count = self._hits.get(key, (now, 0.0))
         if now - window_start >= WINDOW_SECONDS:
             window_start, count = now, 0.0
