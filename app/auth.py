@@ -1,9 +1,9 @@
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import Depends, HTTPException, Request, status, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
+import jwt
 
 from app.config import Settings
 from app.deps import get_settings
@@ -20,7 +20,7 @@ def check_password(username: str, password: str, settings: Settings) -> bool:
 
 def create_access_token(data: dict, expires_delta: timedelta, settings: Settings) -> str:
     """Create JWT access token."""
-    to_encode = {**data, "exp": datetime.utcnow() + expires_delta}
+    to_encode = {**data, "exp": datetime.now(timezone.utc) + expires_delta}
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY.get_secret_value(), algorithm=settings.JWT_ALGORITHM)
 
 def _decode_jwt(token: str, settings: Settings) -> str:
@@ -31,13 +31,16 @@ def _decode_jwt(token: str, settings: Settings) -> str:
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY.get_secret_value(), algorithms=[settings.JWT_ALGORITHM])
-        username: str = payload.get("sub")
-        if username is None:
-            raise credentials_exception
-        return username
-    except JWTError:
+        payload = jwt.decode(
+            token, settings.JWT_SECRET_KEY.get_secret_value(), algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["exp", "sub"]},
+        )
+    except jwt.PyJWTError:
         raise credentials_exception
+    username = payload.get("sub")
+    if not isinstance(username, str) or not username:
+        raise credentials_exception
+    return username
 
 
 def verify_token(

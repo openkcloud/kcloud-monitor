@@ -4,7 +4,7 @@ KCloud Monitor v2 설정 (.env 또는 환경변수).
 import logging
 import re
 import secrets
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -49,7 +49,8 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: Optional[SecretStr] = Field(
         None, description="JWT 서명키 (필수, 32바이트 이상. APP_ENV=dev 에서 비우면 재시작마다 바뀌는 임시 키)"
     )
-    JWT_ALGORITHM: str = Field("HS256", description="JWT algorithm")
+    # HMAC 계열만. 공개키 알고리즘으로 바꿔 서명키를 공개키처럼 쓰는 혼동을 막음
+    JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = Field("HS256", description="JWT 서명 알고리즘 (HS256 | HS384 | HS512)")
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(60, description="JWT expiration (minutes)")
     API_KEY: Optional[SecretStr] = Field(
         None, description="X-API-Key 병행 인증 키 (32바이트 이상). 미설정 시 JWT만 허용"
