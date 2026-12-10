@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: kcloud-monitor
+  # 수집 관리 계정(deploy/collection-rbac)과 같은 네임스페이스여야 함
+  namespace: monitoring
   labels:
     app: kcloud-monitor
 spec:
@@ -15,8 +17,9 @@ spec:
       labels:
         app: kcloud-monitor
     spec:
-      # 앱은 Kubernetes API 를 쓰지 않으므로 SA 토큰을 넣지 않음
-      automountServiceAccountToken: false
+      # 수집 관리 API 전용 계정. monitoring 네임스페이스의 수집 설정 3종 get, patch 만 가능(deploy/collection-rbac)
+      serviceAccountName: kcloud-monitor-collection
+      automountServiceAccountToken: true
       # Pod Security Standards restricted 수준. UID 는 Dockerfile 의 app 사용자(10001)
       securityContext:
         runAsNonRoot: true
