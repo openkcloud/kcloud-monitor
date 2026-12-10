@@ -81,3 +81,16 @@ def verify_token_or_api_key(
         detail="Missing credentials: provide a Bearer token or X-API-Key",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+def require_admin(
+    user: str = Depends(verify_token_or_api_key),
+    settings: Settings = Depends(get_settings),
+) -> str:
+    """Admin-only actions: the login account (API_AUTH_USERNAME) with a JWT. The shared API key is not an admin."""
+    if user == "api_key" or user != settings.API_AUTH_USERNAME:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ADMIN_REQUIRED: 관리자 계정으로 로그인한 토큰이 필요함",
+        )
+    return user

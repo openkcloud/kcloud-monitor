@@ -184,6 +184,7 @@ API_DESCRIPTION = """
 
 ## 수집 정책
 - `/monitoring/collection/policies` 경로는 서버에 저장소(DB) 설정이 없으면 모두 503, `detail` 에 COLLECTION_STORE_NOT_CONFIGURED
+- 정책 생성, 수정, 삭제, 미리보기, 적용, 확정, 되돌리기는 관리자 계정(`API_AUTH_USERNAME`)으로 로그인한 토큰만 가능. API 키로 요청하면 403, `detail` 에 ADMIN_REQUIRED
 - 정책 저장과 미리보기는 실제 수집 설정을 바꾸지 않음
 - 적용(`apply`)은 서버의 허용 목록에 있는 수집 대상만 가능. 적용 후 정해진 시간 안에 확정(`confirm`)하지 않거나 수집이 줄면 자동으로 원래 설정 복구
 - 적용, 확정, 되돌리기는 Kubernetes 접속 정보가 없으면 503, `detail` 에 K8S_NOT_CONFIGURED

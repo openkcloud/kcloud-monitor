@@ -3,12 +3,13 @@
 수집 대상별 주기와 저장량 조회, 수집 정책 저장과 미리보기, 적용과 되돌리기.
 실제 수집 설정은 apply 를 부를 때만 바뀌고, 서버의 허용 목록(COLLECTION_MANAGED_TARGETS)에 있는 대상만 가능하다.
 DATABASE_URL 이 없으면 정책 경로는 503 COLLECTION_STORE_NOT_CONFIGURED.
+정책 생성, 수정, 삭제, 미리보기, 적용, 확정, 되돌리기는 관리자 계정 토큰만 가능하고 API 키는 403.
 """
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth import verify_token_or_api_key
+from app.auth import require_admin
 from app.schemas.collection import (
     CollectionHistoryResponse,
     CollectionMetricListResponse,
@@ -203,7 +204,8 @@ async def list_collection_policies():
 
 
 @router.post(
-    "/policies", summary="수집 정책 생성", response_model=CollectionPolicyResponse, status_code=201
+    "/policies", summary="수집 정책 생성", response_model=CollectionPolicyResponse, status_code=201,
+    dependencies=[Depends(require_admin)],
 )
 async def create_collection_policy(body: CollectionPolicyCreate):
     """수집 정책 생성
@@ -277,7 +279,10 @@ async def get_collection_policy(policy_id: str):
     return CollectionPolicyResponse(data=await _policy_or_404(policy_id))
 
 
-@router.patch("/policies/{policy_id}", summary="수집 정책 수정", response_model=CollectionPolicyResponse)
+@router.patch(
+    "/policies/{policy_id}", summary="수집 정책 수정", response_model=CollectionPolicyResponse,
+    dependencies=[Depends(require_admin)],
+)
 async def patch_collection_policy(policy_id: str, body: CollectionPolicyPatch):
     """수집 정책 수정
 
@@ -313,7 +318,7 @@ async def patch_collection_policy(policy_id: str, body: CollectionPolicyPatch):
     return CollectionPolicyResponse(data=row)
 
 
-@router.delete("/policies/{policy_id}", summary="수집 정책 삭제", status_code=204)
+@router.delete("/policies/{policy_id}", summary="수집 정책 삭제", status_code=204, dependencies=[Depends(require_admin)])
 async def delete_collection_policy(policy_id: str):
     """수집 정책 삭제
 
@@ -337,7 +342,8 @@ async def delete_collection_policy(policy_id: str):
 
 
 @router.post(
-    "/policies/{policy_id}/preview", summary="수집 정책 미리보기", response_model=CollectionPreviewResponse
+    "/policies/{policy_id}/preview", summary="수집 정책 미리보기", response_model=CollectionPreviewResponse,
+    dependencies=[Depends(require_admin)],
 )
 async def preview_collection_policy(policy_id: str):
     """수집 정책을 적용했을 때의 예상 저장량 계산
@@ -379,7 +385,7 @@ async def preview_collection_policy(policy_id: str):
 # ---------------------------------------------------------------------------
 
 @router.post("/policies/{policy_id}/apply", summary="수집 정책 적용", response_model=CollectionPolicyResponse)
-async def apply_collection_policy(policy_id: str, actor: str = Depends(verify_token_or_api_key)):
+async def apply_collection_policy(policy_id: str, actor: str = Depends(require_admin)):
     """수집 정책을 실제 수집 설정에 반영
 
     입력 예시
@@ -428,7 +434,7 @@ async def apply_collection_policy(policy_id: str, actor: str = Depends(verify_to
 
 
 @router.post("/policies/{policy_id}/confirm", summary="수집 정책 확정", response_model=CollectionPolicyResponse)
-async def confirm_collection_policy(policy_id: str, actor: str = Depends(verify_token_or_api_key)):
+async def confirm_collection_policy(policy_id: str, actor: str = Depends(require_admin)):
     """적용한 수집 정책을 확정해 자동 되돌리기 중지
 
     입력 예시
@@ -457,7 +463,7 @@ async def confirm_collection_policy(policy_id: str, actor: str = Depends(verify_
 
 
 @router.post("/policies/{policy_id}/rollback", summary="수집 정책 되돌리기", response_model=CollectionPolicyResponse)
-async def rollback_collection_policy(policy_id: str, actor: str = Depends(verify_token_or_api_key)):
+async def rollback_collection_policy(policy_id: str, actor: str = Depends(require_admin)):
     """수집 설정을 정책 적용 전 값으로 복구
 
     입력 예시
