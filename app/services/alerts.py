@@ -246,9 +246,9 @@ class AlertStore:
         return self.pool is not None
 
     async def connect(self) -> None:
-        import asyncpg  # 선택 의존성. DATABASE_URL 미설정 환경에서는 import 자체를 피함
+        from app.services.db import create_pool
 
-        self.pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=4)
+        self.pool = await create_pool(min_size=1, max_size=4)
         async with self.pool.acquire() as con:
             await con.execute(SCHEMA_SQL)
             # 종류별로 정책이 하나도 없을 때만 시드. 사용자가 지운 시드가 재기동 때 되살아나지 않게 함

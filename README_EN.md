@@ -71,7 +71,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
 ```
 
 - Swagger UI: http://localhost:8000/docs (only when `APP_ENV=dev`; `/docs`, `/redoc`, `/openapi.json` are off otherwise)
-- For Docker Compose, see the [quick start guide](docs/QUICK_START.md#docker) (Korean). `POSTGRES_*` values are required.
+- For Docker Compose, see the [quick start guide](docs/QUICK_START.md#docker) (Korean). `POSTGRES_*` and `APP_DB_*` values are required.
 
 ## Architecture
 

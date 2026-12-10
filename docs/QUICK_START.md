@@ -90,7 +90,8 @@ curl -N -H "Authorization: Bearer $TOKEN" \
 `docker-compose.yml` 은 API(`api`)와 PostgreSQL(`db`) 두 서비스를 띄웁니다. 아래 값이 비어 있으면 compose 가 기동을 거부하므로 `.env` 에 먼저 채워야 합니다.
 
 - `API_AUTH_USERNAME`, `API_AUTH_PASSWORD`, `JWT_SECRET_KEY`
-- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (`db` 서비스용. 외부 PostgreSQL 을 쓰려면 `.env` 에 `DATABASE_URL` 을 추가하면 API 는 그쪽에 연결)
+- `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (`db` 서비스 관리 계정. 외부 PostgreSQL 을 쓰려면 `.env` 에 `DATABASE_URL` 을 추가하면 API 는 그쪽에 연결)
+- `APP_DB_USER`, `APP_DB_PASSWORD` (API 가 접속할 앱 전용 역할. `db` 가 처음 뜰 때 `deploy/postgres/initdb` 가 만듦)
 
 ```bash
 cp .env.example .env
@@ -100,6 +101,26 @@ curl http://localhost:8000/api/v2/system/health
 ```
 
 API 포트는 기본으로 `127.0.0.1` 에만 열립니다. 다른 PC 에서 접속해야 하면 방화벽과 TLS 프록시를 확인한 뒤 `.env` 에 `BIND_ADDR=0.0.0.0` 을 넣습니다. PostgreSQL 포트는 열지 않습니다.
+
+API 는 DB 에 superuser, `CREATEROLE`, `BYPASSRLS` 역할로 접속하면 DB 기능(알람, 미터링, 후속 조치 정책, 수집 정책)을 끄고 503 을 돌려줍니다. 외부 PostgreSQL 도 앱 전용 역할을 만들어 `DATABASE_URL` 에 씁니다.
+
+### 기존 DB 를 앱 전용 역할로 바꾸기
+
+`pgdata` 볼륨이 이미 있으면 초기화 스크립트가 돌지 않습니다. 관리 계정으로 한 번 아래를 실행한 뒤 `.env` 에 `APP_DB_USER`, `APP_DB_PASSWORD` 를 넣고 다시 띄웁니다. `kcloud_app` 과 비밀번호는 `.env` 값으로 바꿉니다.
+
+```bash
+docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+CREATE ROLE kcloud_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '<APP_DB_PASSWORD>';
+GRANT USAGE, CREATE ON SCHEMA public TO kcloud_app;
+-- 앱이 만들었던 테이블의 소유자를 옮김(시퀀스와 인덱스는 테이블을 따라감)
+DO $$DECLARE t record; BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+    EXECUTE format('ALTER TABLE public.%I OWNER TO kcloud_app', t.tablename);
+  END LOOP;
+END$$;
+SQL
+docker compose up -d
+```
 
 알람 웹훅은 `https` 이면서 공인 IP 로 해석되는 주소만 등록됩니다. 사내 수신처(내부 주소, `http`)를 쓰려면 `.env` 의 `ALERT_WEBHOOK_ALLOWED_HOSTS` 에 호스트 이름을 넣습니다. 이 값을 넣으면 목록의 호스트만 허용됩니다.
 
@@ -123,8 +144,8 @@ API 는 표준 출력에 JSON 로그를 한 줄씩 씁니다. `logger` 가 `audi
 | `/logs/*` 가 503 | `LOKI_URL` 미설정. `LOG_SCOPE_UNAVAILABLE` 이면 클러스터 발견 실패로 조회 범위를 못 정함, `.env` 에 `LOG_ALLOWED_CLUSTERS` 지정 |
 | `/logs/*` 가 400 `LOG_QUERY_ONLY`, `UNKNOWN_CLUSTER` | 쿼리가 `{...}` 로 시작하지 않음(메트릭 쿼리 불가), 또는 허용하지 않은 클러스터 |
 | 시계열 API 가 422 | `step` 은 숫자와 단위 하나(`30s`, `5m`, `1h`, `1d`, `1w`)만 허용 |
-| `/alerts/*` 가 503 `ALERT_STORE_NOT_CONFIGURED` | `DATABASE_URL`(또는 compose 의 `POSTGRES_*`) 미설정 |
-| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `JWT_SECRET_KEY`, `POSTGRES_*` 가 비어 있음 |
+| `/alerts/*` 가 503 `ALERT_STORE_NOT_CONFIGURED` | `DATABASE_URL`(또는 compose 의 `APP_DB_*`) 미설정. 기동 로그에 `superuser, createrole, bypassrls` 문구가 있으면 특권 역할로 접속한 것이라 앱 전용 역할로 바꿈(위 「기존 DB 를 앱 전용 역할로 바꾸기」) |
+| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `JWT_SECRET_KEY`, `POSTGRES_*`, `APP_DB_*` 가 비어 있음 |
 | 기동 때 `API_AUTH_PASSWORD: ...` 또는 `JWT_SECRET_KEY: ...` 오류로 종료 | 값이 비었거나 짧거나 예시값. 오류 문구의 생성 명령으로 새 값을 만들어 `.env` 에 넣음 |
 | `/docs` 가 404 | 운영 모드. 로컬 개발이면 `.env` 에 `APP_ENV=dev` |
 | 응답이 `not_implemented` | `/openstack/vms/{vm_id}/gpu-passthrough` 는 아직 미구현 |

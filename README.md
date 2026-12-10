@@ -77,7 +77,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
 ```
 
 - Swagger UI: http://localhost:8000/docs (`APP_ENV=dev` 일 때만. 운영에서는 `/docs`, `/redoc`, `/openapi.json` 이 꺼짐)
-- Docker Compose 실행은 [빠른 시작](docs/QUICK_START.md#docker)을 참고하세요. `POSTGRES_*` 값이 필요합니다.
+- Docker Compose 실행은 [빠른 시작](docs/QUICK_START.md#docker)을 참고하세요. `POSTGRES_*`, `APP_DB_*` 값이 필요합니다.
 
 ## 아키텍처
 

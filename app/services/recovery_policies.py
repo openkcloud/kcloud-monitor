@@ -237,9 +237,9 @@ class RecoveryPolicyStore:
         return self.pool is not None
 
     async def connect(self) -> None:
-        import asyncpg  # 선택 의존성. DATABASE_URL 미설정 환경에서는 import 자체를 피함
+        from app.services.db import create_pool
 
-        pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=2)
+        pool = await create_pool(min_size=1, max_size=2)
         try:
             async with pool.acquire() as con, con.transaction():
                 await con.execute(SCHEMA_SQL)
