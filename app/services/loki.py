@@ -53,7 +53,9 @@ class LokiClient:
             # 빈 결과로 바꾸면 "쿼리 오류"와 "로그 없음"이 구분되지 않으므로 그대로 올려보냄
             logger.warning("Loki query_range HTTP error: %s — query=%r", exc, query)
             if exc.response.status_code == 400:
-                raise HTTPException(status_code=400, detail=f"LogQL 오류: {exc.response.text.strip()}")
+                # 쿼리 작성에 필요한 첫 줄만 짧게 돌려주고 전체 본문은 위 서버 로그에만 남김
+                first = (exc.response.text.strip().splitlines() or [""])[0][:200]
+                raise HTTPException(status_code=400, detail=f"LogQL 오류: {first}")
             raise HTTPException(status_code=502, detail=f"Loki 응답 오류 ({exc.response.status_code})")
         except httpx.RequestError as exc:
             logger.warning("Loki query_range request error: %s — query=%r", exc, query)

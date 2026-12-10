@@ -57,7 +57,9 @@ class Settings(BaseSettings):
     )
 
     # ── 운영 ──────────────────────────────────────────────────────────────
-    CORS_ALLOW_ORIGINS: str = Field("*", description="허용 오리진(콤마 구분) 또는 *")
+    CORS_ALLOW_ORIGINS: str = Field(
+        "", description="브라우저에서 호출할 화면의 오리진(콤마 구분). 비우면 교차 출처 호출 불가. * 이면 쿠키, 인증 정보 없이만 허용"
+    )
     RATE_LIMIT_ENABLED: bool = Field(False, description="레이트리밋 활성화")
     RATE_LIMIT_PER_MINUTE: int = Field(120, ge=1, description="클라이언트당 분당 요청 수")
     # 로그인 실패 제한은 RATE_LIMIT_ENABLED 와 무관하게 항상 켜짐
