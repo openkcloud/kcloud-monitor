@@ -15,13 +15,13 @@ security_bearer_optional = HTTPBearer(auto_error=False)
 def check_password(username: str, password: str, settings: Settings) -> bool:
     """Compare login credentials in constant time."""
     correct_username = secrets.compare_digest(username, settings.API_AUTH_USERNAME)
-    correct_password = secrets.compare_digest(password, settings.API_AUTH_PASSWORD)
+    correct_password = secrets.compare_digest(password, settings.API_AUTH_PASSWORD.get_secret_value())
     return correct_username and correct_password
 
 def create_access_token(data: dict, expires_delta: timedelta, settings: Settings) -> str:
     """Create JWT access token."""
     to_encode = {**data, "exp": datetime.utcnow() + expires_delta}
-    return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(to_encode, settings.JWT_SECRET_KEY.get_secret_value(), algorithm=settings.JWT_ALGORITHM)
 
 def _decode_jwt(token: str, settings: Settings) -> str:
     """Decode a JWT and return its subject (username). Raises 401 on failure."""
@@ -31,7 +31,7 @@ def _decode_jwt(token: str, settings: Settings) -> str:
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY.get_secret_value(), algorithms=[settings.JWT_ALGORITHM])
         username: str = payload.get("sub")
         if username is None:
             raise credentials_exception
@@ -62,7 +62,7 @@ def verify_token_or_api_key(
     The API key is checked only when ``API_KEY`` is configured; otherwise a JWT
     bearer token is required.
     """
-    if settings.API_KEY and x_api_key and secrets.compare_digest(x_api_key, settings.API_KEY):
+    if settings.API_KEY and x_api_key and secrets.compare_digest(x_api_key, settings.API_KEY.get_secret_value()):
         return "api_key"
     if credentials is not None:
         return _decode_jwt(credentials.credentials, settings)

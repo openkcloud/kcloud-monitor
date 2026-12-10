@@ -25,7 +25,7 @@ KCloud Monitor v2 API 가이드입니다. `/api/v2` 아래 **155개 라우트**�
 
 ```
 Base URL: http://localhost:8000/api/v2
-Swagger:  http://localhost:8000/docs
+Swagger:  http://localhost:8000/docs   (APP_ENV=dev 일 때만. 운영에서는 404)
 ```
 
 - 경로 약어: `{c}` = cluster, `{n}` = node, `{id}` = accelerator ID, `{pid}` = partition ID, `{ns}` = namespace

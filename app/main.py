@@ -47,7 +47,7 @@ APP_VERSION = "0.2.0"
 async def lifespan(app: FastAPI):
     configure_logging(settings.LOG_LEVEL)
     print("KCloud Monitor API v2 - Starting up")
-    print(f"Version: {APP_VERSION} | Docs: /docs | Metrics: /api/v2/system/metrics")
+    print(f"Version: {APP_VERSION} | Docs: {'/docs' if DOCS_ENABLED else 'off (APP_ENV=dev 일 때만)'} | Metrics: /api/v2/system/metrics")
     loop_task = meter_task = collection_task = None
     if settings.DATABASE_URL:
         try:
@@ -209,11 +209,17 @@ API_DESCRIPTION = """
 - Recovery : 진행 중 장애별 복구 정보 생성 (조치 절차, 추정 원인, 영향 범위, 확인 방법)
 """
 
+# API 문서(Swagger, ReDoc, OpenAPI JSON)는 APP_ENV=dev 일 때만 연다. 운영에서는 경로 자체가 없음(404)
+DOCS_ENABLED = settings.is_dev
+
 app = FastAPI(
     title="KCloud Monitor API",
     description=API_DESCRIPTION,
     version=APP_VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url="/redoc" if DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
 )
 
 # ============================================================================
@@ -300,13 +306,13 @@ def read_root():
     응답
 
     * `service`, `version`: 서비스 이름과 버전
-    * `docs`: Swagger 문서 경로
+    * `docs`: Swagger 문서 경로. `APP_ENV=dev` 가 아니면 null
     * `endpoints`: 도메인별 대표 경로와 한 줄 설명
     """
     return {
         "service": "KCloud Monitor API",
         "version": APP_VERSION,
-        "docs": "/docs",
+        "docs": "/docs" if DOCS_ENABLED else None,
         "endpoints": {
             "auth": "POST /api/v2/auth/login - 토큰 발급",
             "clusters": "GET /api/v2/clusters - 클러스터 목록과 상태",

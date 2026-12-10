@@ -24,5 +24,5 @@ Furiosa Metrics Exporter(1차) + node_exporter hwmon(보조) 수집 환경 구�
 
 ## 외부 문서
 
-- Swagger UI: http://localhost:8000/docs (서버 실행 시)
+- Swagger UI: http://localhost:8000/docs (`APP_ENV=dev` 로 실행했을 때만)
 - ReDoc: http://localhost:8000/redoc

@@ -17,8 +17,11 @@ pip install -r requirements.txt
 cp .env.example .env
 # .env 에서 최소한 아래 값을 수정
 #   PROMETHEUS_URL       메트릭 조회 대상 (필수, 비워 두면 서버가 기동하지 않음)
-#   API_AUTH_PASSWORD    로그인 비밀번호
-#   JWT_SECRET_KEY       JWT 서명 키
+#   API_AUTH_USERNAME    로그인 계정 (필수)
+#   API_AUTH_PASSWORD    로그인 비밀번호 (필수, 15자 이상)
+#   JWT_SECRET_KEY       JWT 서명 키 (필수, 32바이트 이상)
+#   APP_ENV              로컬 개발이면 dev (API 문서 켜짐, 서명키를 비우면 임시 키)
+# 위 값이 비었거나 예시값, 짧은 값이면 서버가 기동하지 않음. 생성 명령은 .env.example 주석 참고
 # 필요한 영역만 추가로 설정
 #   LOKI_URL             로그 API
 #   DATABASE_URL         알람·미터링·장애·복구 저장소 (PostgreSQL)
@@ -76,6 +79,8 @@ curl -N -H "Authorization: Bearer $TOKEN" \
 
 ## API 문서
 
+`APP_ENV=dev` 일 때만 열립니다. 운영(`APP_ENV` 미지정 포함)에서는 아래 경로가 404입니다.
+
 - Swagger UI: http://localhost:8000/docs — 영역별 태그, 한국어 설명 포함
 - ReDoc: http://localhost:8000/redoc
 - 전체 라우트 표: [API_GUIDE.md](./API_GUIDE.md)
@@ -84,7 +89,7 @@ curl -N -H "Authorization: Bearer $TOKEN" \
 
 `docker-compose.yml` 은 API(`api`)와 PostgreSQL(`db`) 두 서비스를 띄웁니다. 아래 값이 비어 있으면 compose 가 기동을 거부하므로 `.env` 에 먼저 채워야 합니다.
 
-- `API_AUTH_USERNAME`, `API_AUTH_PASSWORD`
+- `API_AUTH_USERNAME`, `API_AUTH_PASSWORD`, `JWT_SECRET_KEY`
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (`db` 서비스용. 외부 PostgreSQL 을 쓰려면 `.env` 에 `DATABASE_URL` 을 추가하면 API 는 그쪽에 연결)
 
 ```bash
@@ -103,5 +108,7 @@ curl http://localhost:8000/api/v2/system/health
 | `/system/health` 가 `degraded` | `PROMETHEUS_URL` 이 맞는지, 서버에서 접근 가능한지 확인 |
 | `/logs/*` 가 503 | `LOKI_URL` 미설정 |
 | `/alerts/*` 가 503 `ALERT_STORE_NOT_CONFIGURED` | `DATABASE_URL`(또는 compose 의 `POSTGRES_*`) 미설정 |
-| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `POSTGRES_*` 가 비어 있음 |
+| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `JWT_SECRET_KEY`, `POSTGRES_*` 가 비어 있음 |
+| 기동 때 `API_AUTH_PASSWORD: ...` 또는 `JWT_SECRET_KEY: ...` 오류로 종료 | 값이 비었거나 짧거나 예시값. 오류 문구의 생성 명령으로 새 값을 만들어 `.env` 에 넣음 |
+| `/docs` 가 404 | 운영 모드. 로컬 개발이면 `.env` 에 `APP_ENV=dev` |
 | 응답이 `not_implemented` | `/openstack/vms/{vm_id}/gpu-passthrough` 는 아직 미구현 |
