@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Optional
 
@@ -28,6 +29,8 @@ RISK_LEVELS = ("low", "medium", "high")
 
 # 참고 조회식의 자리표시자. 복구 정보를 만들 때 장애 대상 값으로 채운다
 PLACEHOLDERS = ("fault_id", "cluster", "node", "namespace", "pod", "container", "accelerator_id", "vm_id")
+# 참고 조회식의 자리는 {이름} 만. 서식 지정({node:>9})과 변환({node!r})은 자리로 보지 않음
+PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _FAULT = "GET /api/v2/faults/{fault_id}"
 _NODE_LOGS = "GET /api/v2/logs/clusters/{cluster}/nodes/{node}/logs"
 _POD_LOGS = "GET /api/v2/logs/clusters/{cluster}/pods/{namespace}/{pod}/logs"
@@ -142,9 +145,10 @@ def check_policy(p: dict) -> list[str]:
     ['UNKNOWN_FAULT_TYPE', 'RISK_LEVEL_REQUIRED', 'UNKNOWN_PLACEHOLDER']
     >>> check_policy({"fault_type": "workload_oom", "steps": []})
     ['STEPS_REQUIRED']
+    >>> check_policy({**ok, "steps": [{"name": "조회", "action_type": "manual_review",
+    ...                                "reference_queries": ["GET /x/{node:>999999999}"]}]})
+    ['UNKNOWN_PLACEHOLDER']
     """
-    import string
-
     errors = []
     if p.get("mode", MODE) != MODE:  # 자동 실행 모드는 두지 않는다
         errors.append("MODE_NOT_ALLOWED")
@@ -157,11 +161,10 @@ def check_policy(p: dict) -> list[str]:
         errors.append("UNKNOWN_ACTION_TYPE")
     if any(s.get("action_type") == "manual_action" and s.get("risk_level") not in RISK_LEVELS for s in steps):
         errors.append("RISK_LEVEL_REQUIRED")
-    try:
-        names = {name for s in steps for q in s.get("reference_queries") or []
-                 for _, name, _, _ in string.Formatter().parse(q) if name}
-    except ValueError:  # 짝이 맞지 않는 중괄호
-        names = {""}
+    queries = [q for s in steps for q in s.get("reference_queries") or []]
+    names = {n for q in queries for n in PLACEHOLDER_RE.findall(q)}
+    if any(c in PLACEHOLDER_RE.sub("", q) for q in queries for c in "{}"):  # 짝이 맞지 않는 중괄호
+        names.add("")
     if names - set(PLACEHOLDERS):
         errors.append("UNKNOWN_PLACEHOLDER")
     return errors

@@ -30,7 +30,7 @@ from app.schemas.clusters import (
     TopologyNode,
 )
 from app.services.cluster_discovery import ClusterInfo, cluster_discovery
-from app.services.prometheus import first_finite, first_value, prometheus_client, sample_value
+from app.services.prometheus import esc, first_finite, first_value, prometheus_client, sample_value
 
 router = APIRouter()
 
@@ -52,6 +52,7 @@ async def _node_counts(label_value: str) -> tuple[int, int, int, int, list[str]]
 
     Returns: (node_up, node_total, target_up, target_total, sorted_nodes)
     """
+    label_value = esc(label_value)  # Prometheus 에서 받은 라벨 값을 쿼리에 다시 넣으므로 이스케이프
     node_info_results = await prometheus_client.instant(f'kube_node_info{{cluster="{label_value}"}}')
     node_names = {n for it in node_info_results if (n := it.get("metric", {}).get("node"))}
 
@@ -424,7 +425,7 @@ async def get_cluster_resource(request: Request, cluster: str):
     """
     info = await _require_cluster(cluster)
     warnings: list[str] = []
-    L = info.label_value
+    L = esc(info.label_value)  # 쿼리 문자열에만 씀
     sel = f'{{cluster="{L}"}}'
 
     # ── nodes ──
@@ -602,7 +603,7 @@ async def get_cluster_topology(request: Request, cluster: str):
         is_phys = host in phys_nodes
         cpu_cores = None
         if is_phys:
-            c = await _scalar(f'max(machine_cpu_cores{{node="{host}"}})')
+            c = await _scalar(f'max(machine_cpu_cores{{node="{esc(host)}"}})')
             cpu_cores = int(c) if c is not None else None
         accels = [TopologyAccelerator(**card) for card in cards.values()]
         nodes.append(

@@ -496,10 +496,11 @@ async def evaluate_resource(policy: dict) -> tuple[dict[str, dict], list[str]]:
 def _logql(policy: dict) -> str:
     target = policy.get("target") or {}
     # Loki 는 자기가 실행한 쿼리를 로그로 남기므로 우리 정규식이 그 줄에 다시 걸림. Loki 컨테이너 로그는 제외
-    sel = [f'cluster="{target["cluster"]}"' if target.get("cluster") else 'cluster=~".+"', 'container!="loki"']
-    # 작업 단위로 좁힐 때: VM 은 systemd unit, 파드와 도커 컨테이너는 container 라벨
-    sel += [f'{k}="{target[k]}"' for k in ("unit", "container") if target.get(k)]
     esc = lambda r: r.replace("\\", "\\\\").replace('"', '\\"')
+    # 라우터 검사와 별개로 조립 지점에서도 라벨 값을 이스케이프
+    sel = [f'cluster="{esc(target["cluster"])}"' if target.get("cluster") else 'cluster=~".+"', 'container!="loki"']
+    # 작업 단위로 좁힐 때: VM 은 systemd unit, 파드와 도커 컨테이너는 container 라벨
+    sel += [f'{k}="{esc(target[k])}"' for k in ("unit", "container") if target.get(k)]
     regex, exclude = LOG_METRICS[policy["metric"]][1], LOG_EXCLUDE.get(policy["metric"])
     line = (' |~ "' + esc(regex) + '"' if regex else "") + (' !~ "' + esc(exclude) + '"' if exclude else "")
     return f'sum by (cluster) (count_over_time({{{", ".join(sel)}}}{line} [{int(policy.get("window_min", 5))}m]))'

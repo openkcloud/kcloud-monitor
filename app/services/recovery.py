@@ -8,12 +8,11 @@ ponytail: 검토 상태(수락, 거절)와 조치 결과는 저장하지 않는�
 """
 from __future__ import annotations
 
-import string
 from datetime import datetime, timezone
 from typing import Optional
 
 from app.services import faults
-from app.services.recovery_policies import MODE, load_policies, match_policy
+from app.services.recovery_policies import MODE, PLACEHOLDER_RE, load_policies, match_policy
 
 PRIORITY = {"critical": "urgent", "warning": "normal", "info": "info"}
 VERIFY_WINDOW = "10m"  # 장애 증거를 발생 뒤 10분까지 모으는 것과 같은 길이
@@ -51,12 +50,15 @@ def fill(query: str, fault: dict) -> Optional[str]:
     'GET /api/v2/logs/clusters/l40s/nodes/n1/logs'
     >>> fill("GET /api/v2/faults/{fault_id}", f), fill("GET /api/v2/resource-map/pods/{pod}", f)
     ('GET /api/v2/faults/flt-1', None)
+    >>> fill("GET /x/{node:>999999999}", f) is None  # 서식 지정은 자리로 보지 않아 채우지 않음
+    True
     """
     values = {**fault["target"], "fault_id": fault["fault_id"]}
-    names = [name for _, name, _, _ in string.Formatter().parse(query) if name]
+    names = PLACEHOLDER_RE.findall(query)
     if any(not values.get(n) for n in names):
         return None
-    return query.format(**{n: values[n] for n in names})
+    # str.format 은 서식 지정({node:>999999999})으로 큰 문자열을 만들 수 있어 이름만 바꿈
+    return PLACEHOLDER_RE.sub(lambda m: str(values[m.group(1)]), query)
 
 
 def summarize(fault: dict, policy: dict) -> dict:
