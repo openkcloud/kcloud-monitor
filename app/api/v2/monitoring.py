@@ -79,6 +79,9 @@ NODE_HEALTHY_QUERY = f'count(kube_node_status_condition{{condition="Ready",statu
 NODE_PHYSICAL_QUERY = 'count(kube_node_info{cluster=""})'
 
 
+_MAX_TIMELINE_POINTS = 11_000  # Prometheus range query 점 수 상한과 같음
+
+
 def time_range(params: TimeseriesParams) -> tuple[str, str, str]:
     """시계열 조회 구간 (start, end, step). 시작과 끝을 같은 now 기준으로 계산."""
     now = datetime.now(timezone.utc)
@@ -825,6 +828,14 @@ async def get_throttling_timeseries(
     """
     start, end, step = time_range(params)
     step_seconds = parse_period(step).total_seconds()
+    try:  # 타임라인 배열 크기를 이 구간으로 잡으므로 Prometheus 와 같은 점 수 상한을 먼저 적용
+        span = datetime.fromisoformat(end).timestamp() - datetime.fromisoformat(start).timestamp()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="start, end 는 ISO 8601 형식")
+    if span <= 0 or span / step_seconds > _MAX_TIMELINE_POINTS:
+        raise HTTPException(
+            status_code=400, detail=f"조회 구간이 비었거나 step 기준 {_MAX_TIMELINE_POINTS}점을 넘음. step 을 키우거나 구간을 줄이세요",
+        )
     bucket_seconds = parse_period(bucket).total_seconds() if bucket else step_seconds
     if bucket_seconds < step_seconds:
         raise HTTPException(status_code=400, detail=f"bucket({bucket}) 은 step({step}) 이상이어야 함")

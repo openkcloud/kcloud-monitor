@@ -17,8 +17,11 @@ pip install -r requirements.txt
 cp .env.example .env
 # .env 에서 최소한 아래 값을 수정
 #   PROMETHEUS_URL       메트릭 조회 대상 (필수, 비워 두면 서버가 기동하지 않음)
-#   API_AUTH_PASSWORD    로그인 비밀번호
-#   JWT_SECRET_KEY       JWT 서명 키
+#   API_AUTH_USERNAME    로그인 계정 (필수)
+#   API_AUTH_PASSWORD    로그인 비밀번호 (필수, 15자 이상)
+#   JWT_SECRET_KEY       JWT 서명 키 (필수, 32바이트 이상)
+#   APP_ENV              로컬 개발이면 dev (API 문서 켜짐, 서명키를 비우면 임시 키)
+# 위 값이 비었거나 예시값, 짧은 값이면 서버가 기동하지 않음. 생성 명령은 .env.example 주석 참고
 # 필요한 영역만 추가로 설정
 #   LOKI_URL             로그 API
 #   DATABASE_URL         알람·미터링·장애·복구 저장소 (PostgreSQL)
@@ -76,6 +79,8 @@ curl -N -H "Authorization: Bearer $TOKEN" \
 
 ## API 문서
 
+`APP_ENV=dev` 일 때만 열립니다. 운영(`APP_ENV` 미지정 포함)에서는 아래 경로가 404입니다.
+
 - Swagger UI: http://localhost:8000/docs — 영역별 태그, 한국어 설명 포함
 - ReDoc: http://localhost:8000/redoc
 - 전체 라우트 표: [API_GUIDE.md](./API_GUIDE.md)
@@ -84,7 +89,7 @@ curl -N -H "Authorization: Bearer $TOKEN" \
 
 `docker-compose.yml` 은 API(`api`)와 PostgreSQL(`db`) 두 서비스를 띄웁니다. 아래 값이 비어 있으면 compose 가 기동을 거부하므로 `.env` 에 먼저 채워야 합니다.
 
-- `API_AUTH_USERNAME`, `API_AUTH_PASSWORD`
+- `API_AUTH_USERNAME`, `API_AUTH_PASSWORD`, `JWT_SECRET_KEY`
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (`db` 서비스용. 외부 PostgreSQL 을 쓰려면 `.env` 에 `DATABASE_URL` 을 추가하면 API 는 그쪽에 연결)
 
 ```bash
@@ -94,14 +99,32 @@ docker-compose up -d
 curl http://localhost:8000/api/v2/system/health
 ```
 
+API 포트는 기본으로 `127.0.0.1` 에만 열립니다. 다른 PC 에서 접속해야 하면 방화벽과 TLS 프록시를 확인한 뒤 `.env` 에 `BIND_ADDR=0.0.0.0` 을 넣습니다. PostgreSQL 포트는 열지 않습니다.
+
+알람 웹훅은 `https` 이면서 공인 IP 로 해석되는 주소만 등록됩니다. 사내 수신처(내부 주소, `http`)를 쓰려면 `.env` 의 `ALERT_WEBHOOK_ALLOWED_HOSTS` 에 호스트 이름을 넣습니다. 이 값을 넣으면 목록의 호스트만 허용됩니다.
+
+## 감사 로그
+
+API 는 표준 출력에 JSON 로그를 한 줄씩 씁니다. `logger` 가 `audit` 인 줄이 감사 로그이며 `LOG_LEVEL` 과 무관하게 남습니다.
+
+- 남기는 요청: 쓰기 요청(POST, PUT, PATCH, DELETE, 로그인 포함), 401, 403, 429 응답, 로그 조회와 내보내기(`/logs/*`, `/export/*`, 쿼리 문자열 포함)
+- 필드: `user`(토큰의 계정, `api_key`, 로그인 시도 계정), `client_ip`, `method`, `path`, `route`, `target`(경로 변수), `query`, `status`, `duration_ms`, 그리고 줄 공통의 `timestamp`, `request_id`
+- 요청 본문과 헤더는 남기지 않습니다(비밀번호, 토큰, 웹훅 자격이 들어 있을 수 있음)
+- 중앙 수집(Loki 등)과 수집 중단 경보는 배포 환경에서 설정합니다. 프록시 뒤라면 `client_ip` 가 원래 IP 가 되도록 uvicorn `--forwarded-allow-ips` 에 프록시 주소를 지정합니다
+
 ## 문제 해결
 
 | 증상 | 원인/해결 |
 |------|----------|
 | 401 Unauthorized | 토큰 누락/만료 — `/auth/login` 재발급, 또는 `X-API-Key` 헤더(.env `API_KEY` 설정 시) |
 | 로그인 실패 | `.env` 의 `API_AUTH_USERNAME` / `API_AUTH_PASSWORD` 값으로 로그인했는지 확인 |
+| 로그인이 429 `LOGIN_RATE_LIMITED` | 같은 IP 에서 실패가 `LOGIN_MAX_FAILURES`(기본 10)회를 넘음. `Retry-After` 초만큼 기다림. 프록시 뒤에서 모두가 함께 막히면 `--forwarded-allow-ips` 확인 |
 | `/system/health` 가 `degraded` | `PROMETHEUS_URL` 이 맞는지, 서버에서 접근 가능한지 확인 |
-| `/logs/*` 가 503 | `LOKI_URL` 미설정 |
+| `/logs/*` 가 503 | `LOKI_URL` 미설정. `LOG_SCOPE_UNAVAILABLE` 이면 클러스터 발견 실패로 조회 범위를 못 정함, `.env` 에 `LOG_ALLOWED_CLUSTERS` 지정 |
+| `/logs/*` 가 400 `LOG_QUERY_ONLY`, `UNKNOWN_CLUSTER` | 쿼리가 `{...}` 로 시작하지 않음(메트릭 쿼리 불가), 또는 허용하지 않은 클러스터 |
+| 시계열 API 가 422 | `step` 은 숫자와 단위 하나(`30s`, `5m`, `1h`, `1d`, `1w`)만 허용 |
 | `/alerts/*` 가 503 `ALERT_STORE_NOT_CONFIGURED` | `DATABASE_URL`(또는 compose 의 `POSTGRES_*`) 미설정 |
-| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `POSTGRES_*` 가 비어 있음 |
+| `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `JWT_SECRET_KEY`, `POSTGRES_*` 가 비어 있음 |
+| 기동 때 `API_AUTH_PASSWORD: ...` 또는 `JWT_SECRET_KEY: ...` 오류로 종료 | 값이 비었거나 짧거나 예시값. 오류 문구의 생성 명령으로 새 값을 만들어 `.env` 에 넣음 |
+| `/docs` 가 404 | 운영 모드. 로컬 개발이면 `.env` 에 `APP_ENV=dev` |
 | 응답이 `not_implemented` | `/openstack/vms/{vm_id}/gpu-passthrough` 는 아직 미구현 |

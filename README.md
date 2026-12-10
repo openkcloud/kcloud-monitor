@@ -53,7 +53,9 @@ v1 API(프로토타입)는 종료되었고, `/api/v2` 아래 **155개 라우트*
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 환경 변수 (PROMETHEUS_URL, API_AUTH_PASSWORD, JWT_SECRET_KEY 등 수정)
+# 2. 환경 변수: PROMETHEUS_URL, API_AUTH_USERNAME, API_AUTH_PASSWORD(15자 이상), JWT_SECRET_KEY(32바이트 이상) 입력
+#    비거나 약한 값이면 서버가 기동하지 않음. 생성 명령은 .env.example 주석 참고
+#    로컬 개발이면 APP_ENV=dev (API 문서 켜짐, JWT_SECRET_KEY 를 비우면 임시 키 사용)
 cp .env.example .env
 
 # 3. 서버 실행
@@ -74,7 +76,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
   http://localhost:8000/api/v2/monitoring/power/summary
 ```
 
-- Swagger UI: http://localhost:8000/docs
+- Swagger UI: http://localhost:8000/docs (`APP_ENV=dev` 일 때만. 운영에서는 `/docs`, `/redoc`, `/openapi.json` 이 꺼짐)
 - Docker Compose 실행은 [빠른 시작](docs/QUICK_START.md#docker)을 참고하세요. `POSTGRES_*` 값이 필요합니다.
 
 ## 아키텍처

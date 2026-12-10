@@ -16,7 +16,7 @@ docs/
 tests/
 .claude/
 .agents/
-.env
-.env.*
+**/.env
+**/.env.*
 !.env.example
-*.log
+**/*.log

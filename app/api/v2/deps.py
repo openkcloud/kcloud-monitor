@@ -92,7 +92,7 @@ class TimeseriesParams:
         period: str = Query("1h", description="조회 기간 (예: 30m, 1h, 7d, 최대 10일, 기본 1h)"),
         start: Optional[str] = Query(None, description="시작 시각 (ISO 8601, 없으면 지금부터 period 만큼 전)"),
         end: Optional[str] = Query(None, description="종료 시각 (ISO 8601, 없으면 지금)"),
-        step: str = Query("5m", description="데이터 점 간격 (예: 1m, 5m, 1h)"),
+        step: str = Query("5m", pattern=r"^[1-9][0-9]{0,5}[smhdw]$", description="데이터 점 간격, 숫자와 단위 하나 (s | m | h | d | w, 예: 1m, 5m, 1h)"),
         aggregation: str = Query("avg", pattern="^(avg|min|max|sum)$", description="구간 집계 방식 (avg | min | max | sum)"),
     ):
         self.period = period

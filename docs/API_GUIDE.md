@@ -25,7 +25,7 @@ KCloud Monitor v2 API 가이드입니다. `/api/v2` 아래 **155개 라우트**�
 
 ```
 Base URL: http://localhost:8000/api/v2
-Swagger:  http://localhost:8000/docs
+Swagger:  http://localhost:8000/docs   (APP_ENV=dev 일 때만. 운영에서는 404)
 ```
 
 - 경로 약어: `{c}` = cluster, `{n}` = node, `{id}` = accelerator ID, `{pid}` = partition ID, `{ns}` = namespace
@@ -243,6 +243,8 @@ curl -H "X-API-Key: <KEY>" http://localhost:8000/api/v2/clusters
 ### Logs — 로그 조회 (10)
 
 Loki 에 LogQL 을 보내 조회합니다. `LOKI_URL` 이 없으면 503. 공통 조건은 `start`, `end`, `limit`, `direction`(`forward`\|`backward`), `cursor`, `log_level`(`error`\|`warning`\|`info`\|`debug`).
+
+조회 범위는 서버가 정합니다. 모든 로그 조회에 허용 클러스터(`LOG_ALLOWED_CLUSTERS`, 비우면 메트릭에서 발견한 클러스터)의 `cluster` 조건을 붙이므로, 쿼리로 범위를 넓힐 수 없습니다. `query` 는 스트림 셀렉터 `{...}` 로 시작하는 로그 쿼리만 받고(메트릭 쿼리는 400 `LOG_QUERY_ONLY`), 2000자까지입니다. 허용하지 않은 클러스터는 400 `UNKNOWN_CLUSTER`, 허용 클러스터를 정하지 못하면 503 `LOG_SCOPE_UNAVAILABLE` 입니다. `label` 은 영문자, 숫자, 밑줄만 받습니다.
 
 | 엔드포인트 | 설명 |
 |-----------|------|

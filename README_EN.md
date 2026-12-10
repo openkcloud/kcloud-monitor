@@ -51,7 +51,8 @@ Only `GET /openstack/vms/{vm_id}/gpu-passthrough` still returns a stub response 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # edit PROMETHEUS_URL, API_AUTH_PASSWORD, JWT_SECRET_KEY, ...
+cp .env.example .env   # set PROMETHEUS_URL, API_AUTH_USERNAME, API_AUTH_PASSWORD (15+ chars), JWT_SECRET_KEY (32+ bytes)
+                       # empty or weak values stop the server; APP_ENV=dev for local docs and a temporary JWT key
 python run.py --port 8000
 ```
 
@@ -69,7 +70,7 @@ curl -H "Authorization: Bearer <TOKEN>" \
   http://localhost:8000/api/v2/monitoring/power/summary
 ```
 
-- Swagger UI: http://localhost:8000/docs
+- Swagger UI: http://localhost:8000/docs (only when `APP_ENV=dev`; `/docs`, `/redoc`, `/openapi.json` are off otherwise)
 - For Docker Compose, see the [quick start guide](docs/QUICK_START.md#docker) (Korean). `POSTGRES_*` values are required.
 
 ## Architecture

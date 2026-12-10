@@ -38,7 +38,7 @@ from app.services import alerts as alert_service
 from app.services import collection as collection_service
 from app.services import metering as metering_service
 from app.services import recovery_policies as recovery_policy_service
-from app.middleware import MetricsMiddleware, RateLimitMiddleware, RequestIDMiddleware
+from app.middleware import AuditMiddleware, MetricsMiddleware, RateLimitMiddleware, RequestIDMiddleware
 
 APP_VERSION = "0.2.0"
 
@@ -47,7 +47,7 @@ APP_VERSION = "0.2.0"
 async def lifespan(app: FastAPI):
     configure_logging(settings.LOG_LEVEL)
     print("KCloud Monitor API v2 - Starting up")
-    print(f"Version: {APP_VERSION} | Docs: /docs | Metrics: /api/v2/system/metrics")
+    print(f"Version: {APP_VERSION} | Docs: {'/docs' if DOCS_ENABLED else 'off (APP_ENV=dev 일 때만)'} | Metrics: /api/v2/system/metrics")
     loop_task = meter_task = collection_task = None
     if settings.DATABASE_URL:
         try:
@@ -105,6 +105,7 @@ API_DESCRIPTION = """
 ## 에러 응답
 - 입력 검증 실패(422) : `{status: "error", error: {code: "VALIDATION_ERROR", message, retryable}, request_id, observed_at}`
 - 요청 한도 초과(429) : `{status: "error", error: {code: "RATE_LIMITED", message, retryable}}`, `Retry-After` 헤더 포함
+- 로그인 실패 초과(429) : 같은 IP 에서 로그인 실패가 많으면 `{detail: "LOGIN_RATE_LIMITED"}`, `Retry-After` 헤더 포함
 - 인증 실패(401), 대상 없음(404), 저장소 미설정이나 조회 실패(503) : `{detail: "<사유>"}`
 - 요청 한도 기능이 켜진 경우 모든 응답 헤더에 `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` 포함
 
@@ -183,6 +184,7 @@ API_DESCRIPTION = """
 
 ## 수집 정책
 - `/monitoring/collection/policies` 경로는 서버에 저장소(DB) 설정이 없으면 모두 503, `detail` 에 COLLECTION_STORE_NOT_CONFIGURED
+- 정책 생성, 수정, 삭제, 미리보기, 적용, 확정, 되돌리기는 관리자 계정(`API_AUTH_USERNAME`)으로 로그인한 토큰만 가능. API 키로 요청하면 403, `detail` 에 ADMIN_REQUIRED
 - 정책 저장과 미리보기는 실제 수집 설정을 바꾸지 않음
 - 적용(`apply`)은 서버의 허용 목록에 있는 수집 대상만 가능. 적용 후 정해진 시간 안에 확정(`confirm`)하지 않거나 수집이 줄면 자동으로 원래 설정 복구
 - 적용, 확정, 되돌리기는 Kubernetes 접속 정보가 없으면 503, `detail` 에 K8S_NOT_CONFIGURED
@@ -209,11 +211,17 @@ API_DESCRIPTION = """
 - Recovery : 진행 중 장애별 복구 정보 생성 (조치 절차, 추정 원인, 영향 범위, 확인 방법)
 """
 
+# API 문서(Swagger, ReDoc, OpenAPI JSON)는 APP_ENV=dev 일 때만 연다. 운영에서는 경로 자체가 없음(404)
+DOCS_ENABLED = settings.is_dev
+
 app = FastAPI(
     title="KCloud Monitor API",
     description=API_DESCRIPTION,
     version=APP_VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url="/redoc" if DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
 )
 
 # ============================================================================
@@ -231,6 +239,8 @@ app.add_middleware(
 )
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(RateLimitMiddleware, limit_per_minute=settings.RATE_LIMIT_PER_MINUTE)
+# 감사 로그는 요청 한도(429)보다 바깥, 요청 ID 보다 안쪽(요청 ID 를 같이 남김)
+app.add_middleware(AuditMiddleware)
 app.add_middleware(RequestIDMiddleware)
 
 # ============================================================================
@@ -300,13 +310,13 @@ def read_root():
     응답
 
     * `service`, `version`: 서비스 이름과 버전
-    * `docs`: Swagger 문서 경로
+    * `docs`: Swagger 문서 경로. `APP_ENV=dev` 가 아니면 null
     * `endpoints`: 도메인별 대표 경로와 한 줄 설명
     """
     return {
         "service": "KCloud Monitor API",
         "version": APP_VERSION,
-        "docs": "/docs",
+        "docs": "/docs" if DOCS_ENABLED else None,
         "endpoints": {
             "auth": "POST /api/v2/auth/login - 토큰 발급",
             "clusters": "GET /api/v2/clusters - 클러스터 목록과 상태",

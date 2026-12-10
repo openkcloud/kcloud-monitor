@@ -6,6 +6,7 @@ PrometheusClient와 동형 구조 — ping/query_range/labels/label_values/volum
 """
 import logging
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
@@ -72,24 +73,27 @@ class LokiClient:
             return None
 
     async def labels(
-        self, start: Optional[str] = None, end: Optional[str] = None,
+        self, start: Optional[str] = None, end: Optional[str] = None, query: Optional[str] = None,
     ) -> Optional[list[str]]:
-        """라벨 키 목록. 실패 시 None (빈 목록과 구분)."""
+        """라벨 키 목록. query(스트림 셀렉터)를 주면 그 스트림 범위로 한정. 실패 시 None (빈 목록과 구분)."""
         if not self.configured:
             return None
-        return await self._get_list("labels", start, end)
+        return await self._get_list("labels", start, end, query)
 
     async def label_values(
         self, label_name: str, start: Optional[str] = None, end: Optional[str] = None,
+        query: Optional[str] = None,
     ) -> Optional[list[str]]:
-        """라벨 값 목록. 실패 시 None (빈 목록과 구분)."""
+        """라벨 값 목록. 라벨 이름은 경로 한 조각으로만 쓰이게 인코딩. 실패 시 None (빈 목록과 구분)."""
         if not self.configured:
             return None
-        return await self._get_list(f"label/{label_name}/values", start, end)
+        return await self._get_list(f"label/{quote(label_name, safe='')}/values", start, end, query)
 
-    async def _get_list(self, path: str, start: Optional[str], end: Optional[str]) -> Optional[list[str]]:
+    async def _get_list(
+        self, path: str, start: Optional[str], end: Optional[str], query: Optional[str] = None,
+    ) -> Optional[list[str]]:
         """labels, label_values 공통 GET. 실패 시 None."""
-        params: dict[str, str] = {}
+        params: dict[str, str] = {"query": query} if query else {}
         if start:
             params["start"] = start
         if end:

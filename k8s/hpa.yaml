@@ -2,6 +2,8 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: kcloud-monitor
+  # Deployment 와 같은 네임스페이스
+  namespace: monitoring
   labels:
     app: kcloud-monitor
 spec:
