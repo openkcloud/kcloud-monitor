@@ -6,6 +6,7 @@ Prometheus Operator 의 수집 설정 3종(ServiceMonitor, PodMonitor, ScrapeCon
 """
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -16,6 +17,10 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+# Kubernetes 이름 규칙(RFC 1123). 이 형식만 URL 경로에 넣어 /, .., 인코딩 문자로 경로를 바꾸지 못하게 함
+_LABEL = r"[a-z0-9]([-a-z0-9]*[a-z0-9])?"
+_NAMESPACE = re.compile(_LABEL)
+_NAME = re.compile(rf"{_LABEL}(\.{_LABEL})*")
 
 # 수집 대상 ID 의 첫 조각 → (API 경로, 복수형 이름)
 RESOURCES = {
@@ -38,7 +43,7 @@ class K8sClient:
         """(API 주소, 토큰, TLS 검증 설정). 접속 정보가 없으면 None."""
         if settings.K8S_API_URL and settings.K8S_TOKEN:
             verify: object = settings.K8S_CA_FILE or settings.K8S_VERIFY_TLS
-            return settings.K8S_API_URL.rstrip("/"), settings.K8S_TOKEN, verify
+            return settings.K8S_API_URL.rstrip("/"), settings.K8S_TOKEN.get_secret_value(), verify
         host, port = os.environ.get("KUBERNETES_SERVICE_HOST"), os.environ.get("KUBERNETES_SERVICE_PORT", "443")
         token_file = _SA_DIR / "token"
         if host and token_file.exists():
@@ -55,6 +60,8 @@ class K8sClient:
             raise K8sError("Kubernetes 접속 정보 없음")
         base, token, verify = conn
         group, plural = RESOURCES[kind]
+        if len(namespace) > 63 or not _NAMESPACE.fullmatch(namespace) or len(name) > 253 or not _NAME.fullmatch(name):
+            raise K8sError("Kubernetes 이름 형식이 아님")
         url = f"{base}/{group}/namespaces/{namespace}/{plural}/{name}"
         headers = {"Authorization": f"Bearer {token}", **kwargs.pop("headers", {})}
         try:

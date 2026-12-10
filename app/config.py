@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     K8S_API_URL: Optional[str] = Field(
         None, description="관리 클러스터 Kubernetes API 주소 (예: https://host:6443). Pod 안에서 돌면 생략 가능"
     )
-    K8S_TOKEN: Optional[str] = Field(None, description="수집 설정 3종만 고칠 수 있는 서비스 계정 토큰")
+    K8S_TOKEN: Optional[SecretStr] = Field(None, description="수집 설정 3종만 고칠 수 있는 서비스 계정 토큰")
     K8S_CA_FILE: Optional[str] = Field(None, description="Kubernetes API 인증서 검증용 CA 파일 경로")
     K8S_VERIFY_TLS: bool = Field(True, description="K8S_CA_FILE 이 없을 때 TLS 인증서 검증 여부")
     # ── 알람 ──────────────────────────────────────────────────────────────
