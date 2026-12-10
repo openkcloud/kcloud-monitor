@@ -67,6 +67,8 @@ dmypy.json
 .env.development
 .env.test
 .env.production
+.env.*
+!.env.example
 
 # Logs
 logs/
@@ -96,6 +98,8 @@ Thumbs.db
 .openai/
 .omc/
 .agents/
+.junie/
+.mcp.json
 
 # Model-Specific Adapter Files (개인 세팅)
 CLAUDE.md
