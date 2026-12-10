@@ -21,8 +21,8 @@ services:
       API_AUTH_USERNAME: ${API_AUTH_USERNAME:?}
       API_AUTH_PASSWORD: ${API_AUTH_PASSWORD:?}
       JWT_SECRET_KEY: "${JWT_SECRET_KEY:?JWT_SECRET_KEY is required (openssl rand -base64 48)}"
-      # 알람 저장소. compose 안의 db 서비스로 연결. 외부 PostgreSQL을 쓰면 .env 의 DATABASE_URL 이 우선
-      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@db:5432/${POSTGRES_DB:?}}
+      # 알람 저장소. compose 안의 db 서비스에 앱 전용 역할로 연결(superuser 접속은 앱이 거부). 외부 PostgreSQL을 쓰면 .env 의 DATABASE_URL 이 우선
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${APP_DB_USER:?}:${APP_DB_PASSWORD:?}@db:5432/${POSTGRES_DB:?}}
     depends_on:
       db:
         condition: service_healthy
@@ -47,8 +47,12 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: ${POSTGRES_DB:?}
+      # 첫 기동 때 deploy/postgres/initdb 가 이 이름으로 앱 전용 역할을 만듦
+      APP_DB_USER: ${APP_DB_USER:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
@@ -60,6 +64,6 @@ volumes:
   pgdata:
 
 # 사용법
-# 1. .env.example 을 .env 로 복사하고 API_AUTH_*, POSTGRES_* 값을 채움 (기본값 없음)
+# 1. .env.example 을 .env 로 복사하고 API_AUTH_*, POSTGRES_*, APP_DB_* 값을 채움 (기본값 없음)
 # 2. docker compose up -d --build
 # 3. curl http://localhost:8000/api/v2/system/health

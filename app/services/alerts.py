@@ -246,9 +246,9 @@ class AlertStore:
         return self.pool is not None
 
     async def connect(self) -> None:
-        import asyncpg  # 선택 의존성. DATABASE_URL 미설정 환경에서는 import 자체를 피함
+        from app.services.db import create_pool
 
-        self.pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=4)
+        self.pool = await create_pool(min_size=1, max_size=4)
         async with self.pool.acquire() as con:
             await con.execute(SCHEMA_SQL)
             # 종류별로 정책이 하나도 없을 때만 시드. 사용자가 지운 시드가 재기동 때 되살아나지 않게 함
@@ -496,10 +496,11 @@ async def evaluate_resource(policy: dict) -> tuple[dict[str, dict], list[str]]:
 def _logql(policy: dict) -> str:
     target = policy.get("target") or {}
     # Loki 는 자기가 실행한 쿼리를 로그로 남기므로 우리 정규식이 그 줄에 다시 걸림. Loki 컨테이너 로그는 제외
-    sel = [f'cluster="{target["cluster"]}"' if target.get("cluster") else 'cluster=~".+"', 'container!="loki"']
-    # 작업 단위로 좁힐 때: VM 은 systemd unit, 파드와 도커 컨테이너는 container 라벨
-    sel += [f'{k}="{target[k]}"' for k in ("unit", "container") if target.get(k)]
     esc = lambda r: r.replace("\\", "\\\\").replace('"', '\\"')
+    # 라우터 검사와 별개로 조립 지점에서도 라벨 값을 이스케이프
+    sel = [f'cluster="{esc(target["cluster"])}"' if target.get("cluster") else 'cluster=~".+"', 'container!="loki"']
+    # 작업 단위로 좁힐 때: VM 은 systemd unit, 파드와 도커 컨테이너는 container 라벨
+    sel += [f'{k}="{esc(target[k])}"' for k in ("unit", "container") if target.get(k)]
     regex, exclude = LOG_METRICS[policy["metric"]][1], LOG_EXCLUDE.get(policy["metric"])
     line = (' |~ "' + esc(regex) + '"' if regex else "") + (' !~ "' + esc(exclude) + '"' if exclude else "")
     return f'sum by (cluster) (count_over_time({{{", ".join(sel)}}}{line} [{int(policy.get("window_min", 5))}m]))'

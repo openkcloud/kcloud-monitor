@@ -2,10 +2,12 @@
 
 인증 없이 접근 가능. Kubernetes probe와 배포 파이프라인이 사용.
 """
+import secrets
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 
+from app.config import settings
 from app.middleware import get_metrics_content_type, get_metrics_text
 from app.services.prometheus import prometheus_client
 
@@ -76,7 +78,7 @@ async def get_version(request: Request):
 
 
 @router.get("/system/metrics", summary="API 서버 자체 메트릭")
-async def get_self_metrics():
+async def get_self_metrics(authorization: str = Header("", description="METRICS_TOKEN 이 있을 때만: Bearer <METRICS_TOKEN>")):
     """API 서버가 처리한 요청 수와 응답 지연 메트릭 조회
 
     입력 예시
@@ -90,6 +92,9 @@ async def get_self_metrics():
 
     참고
 
-    * 인증 없이 호출 가능
+    * 서버에 `METRICS_TOKEN` 이 있으면 `Authorization: Bearer <METRICS_TOKEN>` 필요(없으면 401), 없으면 인증 없이 호출 가능
     """
+    token = settings.METRICS_TOKEN
+    if token and not secrets.compare_digest(authorization.encode(), f"Bearer {token.get_secret_value()}".encode()):
+        raise HTTPException(status_code=401, detail="METRICS_TOKEN_REQUIRED", headers={"WWW-Authenticate": "Bearer"})
     return Response(content=get_metrics_text(), media_type=get_metrics_content_type())

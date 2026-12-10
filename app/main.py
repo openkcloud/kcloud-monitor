@@ -233,7 +233,8 @@ cors_allow_origins = [o.strip() for o in settings.CORS_ALLOW_ORIGINS.split(",") 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_allow_origins,
-    allow_credentials=True,
+    # * 와 인증 정보를 같이 허용하면 Starlette 가 요청 Origin 을 그대로 돌려줘 모든 사이트에 열림
+    allow_credentials="*" not in cors_allow_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -262,7 +263,10 @@ def _error_body(request: Request, code: str, message: str, retryable: bool = Fal
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content=_error_body(request, "VALIDATION_ERROR", str(exc)),
+        # str(exc) 는 입력값을 그대로 담으므로 위치와 사유만 돌려줌
+        content=_error_body(request, "VALIDATION_ERROR", "; ".join(
+            f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()
+        )),
     )
 
 

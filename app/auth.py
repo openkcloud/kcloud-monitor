@@ -12,6 +12,10 @@ from app.deps import get_settings
 security_bearer = HTTPBearer()
 security_bearer_optional = HTTPBearer(auto_error=False)
 
+# 이 서버가 이 API 용으로 발급한 토큰만 받는다. 같은 서명키를 쓰는 다른 서비스의 토큰은 거부
+JWT_ISSUER = "kcloud-monitor"
+JWT_AUDIENCE = "kcloud-monitor-api"
+
 def check_password(username: str, password: str, settings: Settings) -> bool:
     """Compare login credentials in constant time (bytes, so non-ASCII input is a mismatch, not a 500)."""
     correct_username = secrets.compare_digest(username.encode(), settings.API_AUTH_USERNAME.encode())
@@ -20,7 +24,7 @@ def check_password(username: str, password: str, settings: Settings) -> bool:
 
 def create_access_token(data: dict, expires_delta: timedelta, settings: Settings) -> str:
     """Create JWT access token."""
-    to_encode = {**data, "exp": datetime.now(timezone.utc) + expires_delta}
+    to_encode = {**data, "iss": JWT_ISSUER, "aud": JWT_AUDIENCE, "exp": datetime.now(timezone.utc) + expires_delta}
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY.get_secret_value(), algorithm=settings.JWT_ALGORITHM)
 
 def _decode_jwt(token: str, settings: Settings) -> str:
@@ -33,7 +37,7 @@ def _decode_jwt(token: str, settings: Settings) -> str:
     try:
         payload = jwt.decode(
             token, settings.JWT_SECRET_KEY.get_secret_value(), algorithms=[settings.JWT_ALGORITHM],
-            options={"require": ["exp", "sub"]},
+            issuer=JWT_ISSUER, audience=JWT_AUDIENCE, options={"require": ["exp", "sub", "iss", "aud"]},
         )
     except jwt.PyJWTError:
         raise credentials_exception

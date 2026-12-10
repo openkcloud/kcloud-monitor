@@ -13,7 +13,7 @@ from typing import Optional
 
 from app.config import npu_util
 from app.services.openstack import OpenStackError, openstack_client
-from app.services.prometheus import prometheus_client
+from app.services.prometheus import esc, prometheus_client
 
 logger = logging.getLogger(__name__)
 
@@ -157,12 +157,12 @@ class ClusterDiscovery:
         for vendor_name, profile in VENDOR_PROFILES.items():
             detect = profile["detect_metric"]
             probe = await prometheus_client.instant(
-                f'count({detect}{{cluster="{info.label_value}"}})'
+                f'count({detect}{{cluster="{esc(info.label_value)}"}})'
             )
             if probe:
                 info.vendor = vendor_name
                 info.accelerator_type = profile["accelerator_type"]
-                tpl = {"cluster": info.label_value}
+                tpl = {"cluster": esc(info.label_value)}
                 info.utilization_query = profile["utilization_query"].format(**tpl)
                 info.temperature_query = profile["temperature_query"].format(**tpl)
                 info.power_query = profile["power_query"].format(**tpl)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Optional
 
@@ -28,6 +29,8 @@ RISK_LEVELS = ("low", "medium", "high")
 
 # 참고 조회식의 자리표시자. 복구 정보를 만들 때 장애 대상 값으로 채운다
 PLACEHOLDERS = ("fault_id", "cluster", "node", "namespace", "pod", "container", "accelerator_id", "vm_id")
+# 참고 조회식의 자리는 {이름} 만. 서식 지정({node:>9})과 변환({node!r})은 자리로 보지 않음
+PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _FAULT = "GET /api/v2/faults/{fault_id}"
 _NODE_LOGS = "GET /api/v2/logs/clusters/{cluster}/nodes/{node}/logs"
 _POD_LOGS = "GET /api/v2/logs/clusters/{cluster}/pods/{namespace}/{pod}/logs"
@@ -142,9 +145,10 @@ def check_policy(p: dict) -> list[str]:
     ['UNKNOWN_FAULT_TYPE', 'RISK_LEVEL_REQUIRED', 'UNKNOWN_PLACEHOLDER']
     >>> check_policy({"fault_type": "workload_oom", "steps": []})
     ['STEPS_REQUIRED']
+    >>> check_policy({**ok, "steps": [{"name": "조회", "action_type": "manual_review",
+    ...                                "reference_queries": ["GET /x/{node:>999999999}"]}]})
+    ['UNKNOWN_PLACEHOLDER']
     """
-    import string
-
     errors = []
     if p.get("mode", MODE) != MODE:  # 자동 실행 모드는 두지 않는다
         errors.append("MODE_NOT_ALLOWED")
@@ -157,11 +161,10 @@ def check_policy(p: dict) -> list[str]:
         errors.append("UNKNOWN_ACTION_TYPE")
     if any(s.get("action_type") == "manual_action" and s.get("risk_level") not in RISK_LEVELS for s in steps):
         errors.append("RISK_LEVEL_REQUIRED")
-    try:
-        names = {name for s in steps for q in s.get("reference_queries") or []
-                 for _, name, _, _ in string.Formatter().parse(q) if name}
-    except ValueError:  # 짝이 맞지 않는 중괄호
-        names = {""}
+    queries = [q for s in steps for q in s.get("reference_queries") or []]
+    names = {n for q in queries for n in PLACEHOLDER_RE.findall(q)}
+    if any(c in PLACEHOLDER_RE.sub("", q) for q in queries for c in "{}"):  # 짝이 맞지 않는 중괄호
+        names.add("")
     if names - set(PLACEHOLDERS):
         errors.append("UNKNOWN_PLACEHOLDER")
     return errors
@@ -211,6 +214,19 @@ CREATE TABLE IF NOT EXISTS recovery_policies (
 _JSON = ("vendor_scope", "error_codes", "steps")
 _COLS = ("policy_id", "name", "fault_type", "vendor_scope", "error_codes", "enabled", "description",
          "review_required", "steps")
+# 실행할 때 문자열을 만들지 않도록 문장을 그대로 적는다. 값은 $n 자리로만 넘김. _COLS 와 맞는지는 시험에서 확인
+INSERT_SQL = (
+    "INSERT INTO recovery_policies (policy_id,name,fault_type,vendor_scope,error_codes,enabled,description,review_required,steps)"
+    " VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb)"
+)
+INSERT_SEED_SQL = (
+    "INSERT INTO recovery_policies (policy_id,name,fault_type,vendor_scope,error_codes,enabled,description,review_required,steps)"
+    " VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb) ON CONFLICT (policy_id) DO NOTHING"
+)
+UPDATE_SQL = (
+    "UPDATE recovery_policies SET name=$2,fault_type=$3,vendor_scope=$4::jsonb,error_codes=$5::jsonb,enabled=$6,"
+    "description=$7,review_required=$8,steps=$9::jsonb, updated_at=now() WHERE policy_id=$1"
+)
 
 
 def _row(r) -> dict:
@@ -234,16 +250,16 @@ class RecoveryPolicyStore:
         return self.pool is not None
 
     async def connect(self) -> None:
-        import asyncpg  # 선택 의존성. DATABASE_URL 미설정 환경에서는 import 자체를 피함
+        from app.services.db import create_pool
 
-        pool = await asyncpg.create_pool(settings.DATABASE_URL, min_size=1, max_size=2)
+        pool = await create_pool(min_size=1, max_size=2)
         try:
             async with pool.acquire() as con, con.transaction():
                 await con.execute(SCHEMA_SQL)
                 # 표가 비어 있을 때만 시드. 여러 워커가 함께 떠도 같은 ID 는 건너뜀
                 if await con.fetchval("SELECT count(*) FROM recovery_policies") == 0:
                     for p in SEED_POLICIES:
-                        await self._insert(con, normalize(p), " ON CONFLICT (policy_id) DO NOTHING")
+                        await self._insert(con, normalize(p), INSERT_SEED_SQL)
                     logger.info("recovery policies seeded: %d", len(SEED_POLICIES))
         except Exception:
             await pool.close()
@@ -256,9 +272,8 @@ class RecoveryPolicyStore:
             self.pool = None
 
     @staticmethod
-    async def _insert(con, p: dict, suffix: str = "") -> None:
-        marks = ",".join(f"${i}::jsonb" if k in _JSON else f"${i}" for i, k in enumerate(_COLS, 1))
-        await con.execute(f"INSERT INTO recovery_policies ({','.join(_COLS)}) VALUES ({marks}){suffix}", *_args(p))
+    async def _insert(con, p: dict, sql: str = INSERT_SQL) -> None:
+        await con.execute(sql, *_args(p))
 
     async def list(self) -> list[dict]:
         return [_row(r) for r in await self.pool.fetch("SELECT * FROM recovery_policies ORDER BY fault_type, policy_id")]
@@ -275,9 +290,7 @@ class RecoveryPolicyStore:
 
     async def replace(self, pid: str, body: dict) -> Optional[dict]:
         p = normalize({**body, "policy_id": pid})
-        sets = ",".join(f"{k}=${i}::jsonb" if k in _JSON else f"{k}=${i}" for i, k in enumerate(_COLS[1:], 2))
-        status = await self.pool.execute(
-            f"UPDATE recovery_policies SET {sets}, updated_at=now() WHERE policy_id=$1", *_args(p))
+        status = await self.pool.execute(UPDATE_SQL, *_args(p))
         return await self.get(pid) if status.endswith("1") else None
 
     async def delete(self, pid: str) -> bool:
