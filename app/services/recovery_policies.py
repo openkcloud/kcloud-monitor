@@ -214,6 +214,19 @@ CREATE TABLE IF NOT EXISTS recovery_policies (
 _JSON = ("vendor_scope", "error_codes", "steps")
 _COLS = ("policy_id", "name", "fault_type", "vendor_scope", "error_codes", "enabled", "description",
          "review_required", "steps")
+# 실행할 때 문자열을 만들지 않도록 문장을 그대로 적는다. 값은 $n 자리로만 넘김. _COLS 와 맞는지는 시험에서 확인
+INSERT_SQL = (
+    "INSERT INTO recovery_policies (policy_id,name,fault_type,vendor_scope,error_codes,enabled,description,review_required,steps)"
+    " VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb)"
+)
+INSERT_SEED_SQL = (
+    "INSERT INTO recovery_policies (policy_id,name,fault_type,vendor_scope,error_codes,enabled,description,review_required,steps)"
+    " VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6,$7,$8,$9::jsonb) ON CONFLICT (policy_id) DO NOTHING"
+)
+UPDATE_SQL = (
+    "UPDATE recovery_policies SET name=$2,fault_type=$3,vendor_scope=$4::jsonb,error_codes=$5::jsonb,enabled=$6,"
+    "description=$7,review_required=$8,steps=$9::jsonb, updated_at=now() WHERE policy_id=$1"
+)
 
 
 def _row(r) -> dict:
@@ -246,7 +259,7 @@ class RecoveryPolicyStore:
                 # 표가 비어 있을 때만 시드. 여러 워커가 함께 떠도 같은 ID 는 건너뜀
                 if await con.fetchval("SELECT count(*) FROM recovery_policies") == 0:
                     for p in SEED_POLICIES:
-                        await self._insert(con, normalize(p), " ON CONFLICT (policy_id) DO NOTHING")
+                        await self._insert(con, normalize(p), INSERT_SEED_SQL)
                     logger.info("recovery policies seeded: %d", len(SEED_POLICIES))
         except Exception:
             await pool.close()
@@ -259,9 +272,8 @@ class RecoveryPolicyStore:
             self.pool = None
 
     @staticmethod
-    async def _insert(con, p: dict, suffix: str = "") -> None:
-        marks = ",".join(f"${i}::jsonb" if k in _JSON else f"${i}" for i, k in enumerate(_COLS, 1))
-        await con.execute(f"INSERT INTO recovery_policies ({','.join(_COLS)}) VALUES ({marks}){suffix}", *_args(p))
+    async def _insert(con, p: dict, sql: str = INSERT_SQL) -> None:
+        await con.execute(sql, *_args(p))
 
     async def list(self) -> list[dict]:
         return [_row(r) for r in await self.pool.fetch("SELECT * FROM recovery_policies ORDER BY fault_type, policy_id")]
@@ -278,9 +290,7 @@ class RecoveryPolicyStore:
 
     async def replace(self, pid: str, body: dict) -> Optional[dict]:
         p = normalize({**body, "policy_id": pid})
-        sets = ",".join(f"{k}=${i}::jsonb" if k in _JSON else f"{k}=${i}" for i, k in enumerate(_COLS[1:], 2))
-        status = await self.pool.execute(
-            f"UPDATE recovery_policies SET {sets}, updated_at=now() WHERE policy_id=$1", *_args(p))
+        status = await self.pool.execute(UPDATE_SQL, *_args(p))
         return await self.get(pid) if status.endswith("1") else None
 
     async def delete(self, pid: str) -> bool:
