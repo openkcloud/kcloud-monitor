@@ -3,8 +3,12 @@ uvicorn==0.38.0
 pydantic==2.12.3
 pydantic-settings==2.11.0
 httpx==0.28.1
-pytest==8.4.2
 python-jose[cryptography]==3.5.0
-python-dotenv==1.1.1
+python-dotenv==1.2.2
 prometheus-client>=0.21.0
 asyncpg==0.30.0
+# 간접 의존성의 보안 수정판 고정 (anyio, certifi, idna 는 httpx 경유, pyasn1 은 python-jose 경유)
+anyio==4.14.2
+certifi==2026.10.18
+idna==3.15
+pyasn1==0.6.5
