@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.api.v2.accelerators import _instant_metric
+from app.config import settings
 from app.schemas.logs import (
     AcceleratorLogResponse,
     LabelListResponse,
@@ -70,19 +71,65 @@ def _level(value: Optional[str]) -> Optional[str]:
     return v
 
 
-def _scoped(query: Optional[str], **labels: Optional[str]) -> str:
-    """LogQL 맨 앞 셀렉터 {...}에 라벨 조건을 끼워 넣음. 값이 비어 있는 라벨은 건너뜀.
-
-    Loki가 라벨로 먼저 골라 limit만큼 주므로, 받은 뒤 거를 때처럼 행이 줄지 않음.
-    """
-    matchers = ", ".join(f'{k}="{_sanitize_label(v)}"' for k, v in labels.items() if v)
-    q = (query or "").strip()
+def _insert(q: str, matchers: str) -> str:
+    """LogQL 맨 앞 셀렉터 {...}에 matcher 문자열을 끼워 넣음. 셀렉터가 없으면 앞에 새로 만듦."""
     if not matchers:
         return q
     if q.startswith("{"):
         rest = q[1:].lstrip()
         return "{" + matchers + ("" if rest.startswith("}") else ", ") + rest
     return f"{{{matchers}}} {q}".rstrip()
+
+
+def _scoped(query: Optional[str], **labels: Optional[str]) -> str:
+    """LogQL 맨 앞 셀렉터 {...}에 라벨 조건을 끼워 넣음. 값이 비어 있는 라벨은 건너뜀.
+
+    Loki가 라벨로 먼저 골라 limit만큼 주므로, 받은 뒤 거를 때처럼 행이 줄지 않음.
+    """
+    matchers = ", ".join(f'{k}="{_sanitize_label(v)}"' for k, v in labels.items() if v)
+    return _insert((query or "").strip(), matchers)
+
+
+# ── 조회 범위 강제: 모든 로그 조회에 허용 클러스터의 cluster 조건을 서버가 붙인다 ──
+_CLUSTER_NAME = re.compile(r"^[\w.\-:@/]+$")
+_RAW_QUERY_MAX = 2000
+
+
+async def _allowed_clusters() -> list[str]:
+    """로그 조회를 허용하는 클러스터. LOG_ALLOWED_CLUSTERS 가 있으면 그것, 없으면 메트릭에서 발견한 클러스터."""
+    configured = [c.strip() for c in settings.LOG_ALLOWED_CLUSTERS.split(",") if c.strip()]
+    names = [n for n in configured or list(await cluster_discovery.get_clusters()) if _CLUSTER_NAME.match(n)]
+    if not names:  # 범위를 못 정하면 전체를 열지 않고 거부
+        raise HTTPException(
+            status_code=503,
+            detail="LOG_SCOPE_UNAVAILABLE: 조회를 허용할 클러스터를 정하지 못함(클러스터 발견 실패). LOG_ALLOWED_CLUSTERS 로 지정 가능",
+        )
+    return names
+
+
+async def _check_cluster(cluster: str) -> None:
+    if cluster not in await _allowed_clusters():
+        raise HTTPException(status_code=400, detail="UNKNOWN_CLUSTER: 로그 조회를 허용하지 않은 클러스터")
+
+
+async def _scope_matcher() -> str:
+    """허용 클러스터 전체를 고르는 matcher. 이름의 정규식 특수 문자는 이스케이프하고 LogQL 원문 문자열(백틱)로 감쌈."""
+    return "cluster=~`" + "|".join(re.escape(n) for n in await _allowed_clusters()) + "`"
+
+
+async def _scope_raw(query: str, cluster: Optional[str], level: Optional[str]) -> str:
+    """클라이언트가 보낸 LogQL 원문에 cluster 범위를 강제로 붙인다. 스트림 셀렉터로 시작하는 로그 쿼리만 허용.
+
+    cluster 를 주면 허용 목록인지 보고 그 클러스터로, 안 주면 허용 클러스터 전체로 한정한다.
+    사용자 셀렉터의 다른 조건과는 AND 라 범위를 넓힐 수 없다.
+    """
+    q = query.strip()
+    if not q.startswith("{"):
+        raise HTTPException(status_code=400, detail="LOG_QUERY_ONLY: 스트림 셀렉터 {...} 로 시작하는 로그 쿼리만 허용")
+    if cluster:
+        await _check_cluster(cluster)
+        return _scoped(q, cluster=cluster, level=level)
+    return _insert(_scoped(q, level=level), await _scope_matcher())
 
 
 def _default_start() -> str:
@@ -279,7 +326,7 @@ async def _query_page(
 @router.get("/logs/search", summary="로그 검색(LogQL)", response_model=LogSearchResponse)
 async def log_search(
     request: Request,
-    query: str = Query(..., description="LogQL 쿼리, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수)"),
+    query: str = Query(..., max_length=_RAW_QUERY_MAX, description="LogQL 로그 쿼리, 스트림 셀렉터 `{...}` 로 시작, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수). 서버가 허용 클러스터 조건을 붙임"),
     start: Optional[str] = Query(None, description="시작 시각, ISO 8601 형식 (기본 1시간 전)"),
     end: Optional[str] = Query(None, description="종료 시각, ISO 8601 형식 (기본 현재 시각)"),
     limit: int = Query(100, ge=1, le=5000, description="한 번에 받을 개수 (1 ~ 5000, 기본 100)"),
@@ -327,7 +374,7 @@ async def log_search(
     _require_loki()
     warnings: list[str] = []
 
-    logql = _scoped(query, cluster=cluster, level=_level(log_level))
+    logql = await _scope_raw(query, cluster, _level(log_level))
     entries, pagination = await _query_page(logql, start, end, limit, direction, cursor)
 
     if cluster and not entries:
@@ -344,7 +391,7 @@ async def log_search(
 @router.get("/logs/stream", summary="실시간 로그 스트림(SSE)")
 async def log_stream(
     request: Request,
-    query: str = Query(..., description="LogQL 쿼리, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수)"),
+    query: str = Query(..., max_length=_RAW_QUERY_MAX, description="LogQL 로그 쿼리, 스트림 셀렉터 `{...}` 로 시작, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수). 서버가 허용 클러스터 조건을 붙임"),
     limit: int = Query(50, ge=1, le=500, description="2초마다 확인할 때 한 번에 받을 개수 (1 ~ 500, 기본 50)"),
     cluster: Optional[str] = Query(None, description="클러스터 이름, 예 `mgmt` (기본 전체)"),
     log_level: Optional[str] = Query(None, description="로그 레벨 (`error` | `warning` | `info` | `debug`, 기본 전체)"),
@@ -381,7 +428,7 @@ async def log_stream(
     * 503: `LOKI_URL` 미설정
     """
     _require_loki()
-    query = _scoped(query, cluster=cluster, level=_level(log_level))
+    query = await _scope_raw(query, cluster, _level(log_level))
 
     async def _generate():
         last_ns = int(time.time() * 1e9)
@@ -421,7 +468,7 @@ async def log_stream(
 @router.get("/logs/export", summary="로그 내보내기(CSV/JSON)")
 async def log_export(
     request: Request,
-    query: str = Query(..., description="LogQL 쿼리, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수)"),
+    query: str = Query(..., max_length=_RAW_QUERY_MAX, description="LogQL 로그 쿼리, 스트림 셀렉터 `{...}` 로 시작, 예 `{namespace=\"openstack\"} |= \"ERROR\"` (필수). 서버가 허용 클러스터 조건을 붙임"),
     start: Optional[str] = Query(None, description="시작 시각, ISO 8601 형식 (기본 1시간 전)"),
     end: Optional[str] = Query(None, description="종료 시각, ISO 8601 형식 (기본 현재 시각)"),
     limit: int = Query(1000, ge=1, le=5000, description="한 번에 받을 개수 (1 ~ 5000, 기본 1000)"),
@@ -468,7 +515,7 @@ async def log_export(
     """
     _require_loki()
 
-    logql = _scoped(query, cluster=cluster, level=_level(log_level))
+    logql = await _scope_raw(query, cluster, _level(log_level))
     s = start or _default_start()
     e = end or _default_end()
     resp = await loki_client.query_range(logql, s, e, limit, direction)
@@ -534,7 +581,7 @@ async def get_labels(
     * 503: `LOKI_URL` 미설정
     """
     _require_loki()
-    data = await loki_client.labels(start, end)
+    data = await loki_client.labels(start, end, "{" + await _scope_matcher() + "}")
     if data is None:
         return LabelListResponse(status="partial", warnings=["LOKI_UNAVAILABLE"])
     return LabelListResponse(data=data)
@@ -543,7 +590,7 @@ async def get_labels(
 @router.get("/logs/label-values", summary="로그 라벨 값 목록", response_model=LabelValuesResponse)
 async def get_label_values(
     request: Request,
-    label: str = Query(..., description="라벨 이름, 예 `namespace` (필수)"),
+    label: str = Query(..., pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=128, description="라벨 이름, 영문자, 숫자, 밑줄, 예 `namespace` (필수)"),
     start: Optional[str] = Query(None, description="시작 시각, ISO 8601 형식 (기본 최근 6시간)"),
     end: Optional[str] = Query(None, description="종료 시각, ISO 8601 형식 (기본 현재 시각)"),
 ):
@@ -574,7 +621,7 @@ async def get_label_values(
     * 503: `LOKI_URL` 미설정
     """
     _require_loki()
-    data = await loki_client.label_values(label, start, end)
+    data = await loki_client.label_values(label, start, end, "{" + await _scope_matcher() + "}")
     if data is None:
         return LabelValuesResponse(status="partial", label=label, warnings=["LOKI_UNAVAILABLE"])
     return LabelValuesResponse(label=label, data=data)
@@ -583,7 +630,7 @@ async def get_label_values(
 @router.get("/logs/volume", summary="로그 볼륨 통계", response_model=VolumeResponse)
 async def get_volume(
     request: Request,
-    query: str = Query('{job=~".+"}', description="LogQL 스트림 셀렉터, 예 `{namespace=\"default\"}` (기본 `{job=~\".+\"}`)"),
+    query: str = Query('{job=~".+"}', max_length=_RAW_QUERY_MAX, description="LogQL 스트림 셀렉터, 예 `{namespace=\"default\"}` (기본 `{job=~\".+\"}`). 서버가 허용 클러스터 조건을 붙임"),
     start: Optional[str] = Query(None, description="시작 시각, ISO 8601 형식 (기본 1시간 전)"),
     end: Optional[str] = Query(None, description="종료 시각, ISO 8601 형식 (기본 현재 시각)"),
     limit: int = Query(100, ge=1, le=1000, description="한 번에 받을 라벨 조합 개수 (1 ~ 1000, 기본 100)"),
@@ -622,7 +669,7 @@ async def get_volume(
 
     s = start or _default_start()
     e = end or _default_end()
-    result = await loki_client.volume(query, s, e, limit)
+    result = await loki_client.volume(await _scope_raw(query, None, None), s, e, limit)
 
     vol_entries: list[VolumeEntry] = []
     for stream in result.get("data", {}).get("result", []):
@@ -652,7 +699,7 @@ async def get_volume(
 async def cluster_log_search(
     request: Request,
     cluster: str,
-    query: Optional[str] = Query(None, description="추가로 걸러낼 LogQL 조건 (기본 전체)"),
+    query: Optional[str] = Query(None, max_length=_RAW_QUERY_MAX, description="추가로 걸러낼 LogQL 조건 (기본 전체)"),
     start: Optional[str] = Query(None, description="시작 시각, ISO 8601 형식 (기본 1시간 전)"),
     end: Optional[str] = Query(None, description="종료 시각, ISO 8601 형식 (기본 현재 시각)"),
     limit: int = Query(100, ge=1, le=5000, description="한 번에 받을 개수 (1 ~ 5000, 기본 100)"),
@@ -699,6 +746,7 @@ async def cluster_log_search(
     _require_loki()
     warnings: list[str] = []
 
+    await _check_cluster(cluster)
     logql = _scoped(query, cluster=cluster, level=_level(log_level))
     entries, pagination = await _query_page(logql, start, end, limit, direction, cursor)
 
@@ -771,6 +819,7 @@ async def node_logs(
     """
     _require_loki()
 
+    await _check_cluster(cluster)
     logql = _scoped(
         '{job="loki.source.journal"}', cluster=cluster, node=node, level=_level(log_level),
     )
@@ -849,6 +898,7 @@ async def pod_logs(
     """
     _require_loki()
 
+    await _check_cluster(cluster)
     logql = _scoped(
         "", cluster=cluster, namespace=namespace, pod=pod, container=container,
         level=_level(log_level),

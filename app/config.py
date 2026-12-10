@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     # ── v2 데이터소스 ─────────────────────────────────────────────────────
     PROMETHEUS_URL: Optional[str] = Field("http://localhost:9090", description="Prometheus HTTP API URL",)
     LOKI_URL: Optional[str] = Field(None, description="Loki HTTP API URL")
+    LOG_ALLOWED_CLUSTERS: str = Field(
+        "", description="로그 조회를 허용할 클러스터(콤마 구분). 비우면 메트릭에서 발견한 클러스터. "
+                        "로그 API 는 모든 조회에 이 범위의 cluster 조건을 서버가 붙인다"
+    )
     DATABASE_URL: Optional[str] = Field(
         None, description="PostgreSQL — 알람 저장소(정책/채널/활성 알람/이력), resource-map 원장(예정)"
     )

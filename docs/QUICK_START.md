@@ -120,7 +120,9 @@ API 는 표준 출력에 JSON 로그를 한 줄씩 씁니다. `logger` 가 `audi
 | 로그인 실패 | `.env` 의 `API_AUTH_USERNAME` / `API_AUTH_PASSWORD` 값으로 로그인했는지 확인 |
 | 로그인이 429 `LOGIN_RATE_LIMITED` | 같은 IP 에서 실패가 `LOGIN_MAX_FAILURES`(기본 10)회를 넘음. `Retry-After` 초만큼 기다림. 프록시 뒤에서 모두가 함께 막히면 `--forwarded-allow-ips` 확인 |
 | `/system/health` 가 `degraded` | `PROMETHEUS_URL` 이 맞는지, 서버에서 접근 가능한지 확인 |
-| `/logs/*` 가 503 | `LOKI_URL` 미설정 |
+| `/logs/*` 가 503 | `LOKI_URL` 미설정. `LOG_SCOPE_UNAVAILABLE` 이면 클러스터 발견 실패로 조회 범위를 못 정함, `.env` 에 `LOG_ALLOWED_CLUSTERS` 지정 |
+| `/logs/*` 가 400 `LOG_QUERY_ONLY`, `UNKNOWN_CLUSTER` | 쿼리가 `{...}` 로 시작하지 않음(메트릭 쿼리 불가), 또는 허용하지 않은 클러스터 |
+| 시계열 API 가 422 | `step` 은 숫자와 단위 하나(`30s`, `5m`, `1h`, `1d`, `1w`)만 허용 |
 | `/alerts/*` 가 503 `ALERT_STORE_NOT_CONFIGURED` | `DATABASE_URL`(또는 compose 의 `POSTGRES_*`) 미설정 |
 | `docker-compose up` 이 변수 오류로 중단 | `.env` 의 `API_AUTH_*`, `JWT_SECRET_KEY`, `POSTGRES_*` 가 비어 있음 |
 | 기동 때 `API_AUTH_PASSWORD: ...` 또는 `JWT_SECRET_KEY: ...` 오류로 종료 | 값이 비었거나 짧거나 예시값. 오류 문구의 생성 명령으로 새 값을 만들어 `.env` 에 넣음 |
