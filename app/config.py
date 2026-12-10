@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     API_KEY: Optional[SecretStr] = Field(
         None, description="X-API-Key 병행 인증 키 (32바이트 이상). 미설정 시 JWT만 허용"
     )
+    METRICS_TOKEN: Optional[SecretStr] = Field(
+        None, description="/api/v2/system/metrics 수집용 Bearer 토큰 (32바이트 이상). 미설정 시 인증 없이 공개"
+    )
 
     # ── 운영 ──────────────────────────────────────────────────────────────
     CORS_ALLOW_ORIGINS: str = Field(
@@ -136,6 +139,7 @@ class Settings(BaseSettings):
             _weak("API_AUTH_PASSWORD", self.API_AUTH_PASSWORD, 15, _GEN_PASSWORD, chars=True),
             _weak("JWT_SECRET_KEY", self.JWT_SECRET_KEY, 32, _GEN_KEY),
             _weak("API_KEY", self.API_KEY, 32, _GEN_KEY) if self.API_KEY else None,
+            _weak("METRICS_TOKEN", self.METRICS_TOKEN, 32, _GEN_KEY) if self.METRICS_TOKEN else None,
         ]
         if any(errors):
             raise ValueError("; ".join(e for e in errors if e))
